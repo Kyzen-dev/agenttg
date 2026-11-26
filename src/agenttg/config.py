@@ -1,0 +1,92 @@
+"""Typed, single-file instance configuration (YAML + ${ENV_VAR} resolution)."""
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+from typing import Any, Literal
+
+import yaml
+from pydantic import BaseModel, Field
+
+_ENV_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
+class ConfigError(Exception):
+    """خطای پیکربندی با پیام فارسی."""
+
+
+def _resolve(value: Any) -> Any:
+    if isinstance(value, str):
+        def repl(m: re.Match) -> str:
+            name = m.group(1)
+            if name not in os.environ:
+                raise ConfigError(f"متغیر محیطی {name} تنظیم نشده است")
+            return os.environ[name]
+
+        return _ENV_RE.sub(repl, value)
+    if isinstance(value, dict):
+        return {k: _resolve(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_resolve(v) for v in value]
+    return value
+
+
+class BotSettings(BaseModel):
+    token: str
+    admin_ids: list[int] = Field(default_factory=list)
+    allowed_user_ids: list[int] = Field(default_factory=list)
+    polling: bool = True
+
+
+class ModelsSettings(BaseModel):
+    main: str
+    utility: str
+    fallbacks: list[str] = Field(default_factory=list)
+    base_url: str | None = None
+    api_key_env_map: dict[str, str] = Field(default_factory=dict)
+
+
+class PersonaSettings(BaseModel):
+    name: str = "دستیار"
+    tone: str = "صمیمی و دقیق"
+
+
+class DbSettings(BaseModel):
+    sqlite_path: Path = Path("data/agenttg.db")
+    postgres_dsn: str | None = None
+
+
+class VoiceSettings(BaseModel):
+    cilla_base_url: str = "http://127.0.0.1:8000"
+    mode: Literal["off", "on", "auto"] = "off"
+    model: Literal["lite", "mini"] = "lite"
+    voice: str = "parisa.wav"
+
+
+class ToolSettings(BaseModel):
+    tavily_api_key: str | None = None
+    image_enabled: bool = False
+
+
+class Settings(BaseModel):
+    bot: BotSettings
+    models: ModelsSettings
+    persona: PersonaSettings = PersonaSettings()
+    db: DbSettings = DbSettings()
+    voice: VoiceSettings = VoiceSettings()
+    tools: ToolSettings = ToolSettings()
+    mcp_servers: dict[str, Any] = Field(default_factory=dict)
+
+
+def load_settings(config_path: Path) -> Settings:
+    raw = yaml.safe_load(Path(config_path).read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ConfigError("فایل پیکربندی معتبر نیست (باید mapping باشد)")
+    try:
+        resolved = _resolve(raw)
+        return Settings.model_validate(resolved)
+    except ConfigError:
+        raise
+    except Exception as exc:  # pydantic ValidationError → پیام فارسی
+        raise ConfigError(f"پیکربندی نامعتبر است: {exc}") from exc
