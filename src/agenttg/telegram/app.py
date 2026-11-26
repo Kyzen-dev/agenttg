@@ -24,7 +24,7 @@ BASE_COMMANDS = [
     ("start", "شروع و معرفی"),
     ("new", "گفتگوی جدید"),
     ("memory", "حافظهٔ من"),
-    ("settings", "تنظیمات"),
+    ("voice", "حالت پاسخ صوتی"),
     ("help", "راهنما"),
 ]
 ADMIN_EXTRA = [("model", "تغییر مدل"), ("status", "وضعیت سرویس")]
@@ -79,6 +79,37 @@ async def _cmd_status(update, context):
         await update.message.reply_text("⛔ فقط مالک")
         return
     await update.message.reply_text(await h.on_status(deps))
+
+
+async def _cmd_voice(update, context):
+    deps = context.bot_data["deps"]
+    uid = update.effective_user.id
+    if not context.args:
+        mode = h.voice_mode_of(deps, uid)
+        await update.message.reply_text(
+            f"🎙 حالت فعلی: {mode}\nبرای تغییر: /voice off (فقط متن) · /voice auto (ویس↔صدا) · /voice on (همیشه صوتی)"
+        )
+        return
+    ok = await h.on_settings_toggle(deps, context.args[0], uid)
+    if ok:
+        await update.message.reply_text(f"🎙 حالت پاسخ صوتی روی «{context.args[0]}» تنظیم شد.")
+    else:
+        await update.message.reply_text("حالت نامعتبر — یکی از off / on / auto را بفرست.")
+
+
+async def _on_voice(update, context):
+    from pathlib import Path
+    from uuid import uuid4
+
+    from agenttg.telegram.voice_handlers import on_voice
+
+    deps = context.bot_data["deps"]
+    media = update.message.voice or update.message.audio
+    tg_file = await media.get_file()
+    path = Path("data/tmp") / f"{uuid4().hex}.ogg"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    await tg_file.download_to_drive(path)
+    await on_voice(deps, update.effective_chat.id, update.effective_user.id, path, context.bot)
 
 
 async def _cmd_model(update, context):
@@ -180,7 +211,9 @@ def build_application(settings: Settings, deps) -> Application:
     app.add_handler(CommandHandler("help", _cmd_help))
     app.add_handler(CommandHandler("status", _cmd_status))
     app.add_handler(CommandHandler("model", _cmd_model))
+    app.add_handler(CommandHandler("voice", _cmd_voice))
     app.add_handler(CallbackQueryHandler(_on_callback))
+    app.add_handler(MessageHandler(filters.VOICE | filters.AUDIO, _on_voice))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, _on_text))
     app.add_error_handler(_on_error)
     return app

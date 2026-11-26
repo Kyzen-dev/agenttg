@@ -42,7 +42,7 @@ def voice_mode_of(deps: Deps, user_id: int) -> str:
     return deps.user_state.get(user_id, {}).get("voice_mode", deps.settings.voice.mode)
 
 
-async def on_text(deps: Deps, chat_id: int, user_id: int, text: str, bot) -> None:
+async def on_text(deps: Deps, chat_id: int, user_id: int, text: str, bot) -> str | None:
     async with deps.lock_for(chat_id):
         state = deps.user_state.setdefault(chat_id, {})
         state["stop"] = False
@@ -57,7 +57,7 @@ async def on_text(deps: Deps, chat_id: int, user_id: int, text: str, bot) -> Non
             ):
                 if state.get("stop"):
                     await streamer.cancel()
-                    return
+                    return None
                 if meta.get("langgraph_node") != "model":
                     continue  # خروجی middlewareها (مثل خلاصه‌سازی) به کاربر نمی‌رسد
                 content = getattr(token, "content", "")
@@ -70,6 +70,7 @@ async def on_text(deps: Deps, chat_id: int, user_id: int, text: str, bot) -> Non
                 graph_state = await deps.graph.aget_state(config)
                 final_text = graph_state.values["messages"][-1].content
             await streamer.finish(final_text)
+            return final_text
         except Exception:
             logger.exception("agent invocation failed for chat %s", chat_id)
             state["last_failed_text"] = text
@@ -78,6 +79,7 @@ async def on_text(deps: Deps, chat_id: int, user_id: int, text: str, bot) -> Non
                 "⚠️ سرویس موقتاً در دسترس نیست. لطفاً چند لحظه بعد دوباره امتحان کنید.",
                 reply_markup=retry_keyboard(),
             )
+            return None
         finally:
             state.pop("stop", None)
 

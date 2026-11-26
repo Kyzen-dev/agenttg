@@ -15,3 +15,6 @@ Task 10: complete (..7be18a3, tests: tests/test_telegram_auth.py → 3/3 pass); 
 Task 11: complete (..f2111c8, tests: tests/test_telegram_handlers.py → 7/7, tests/test_telegram_app.py → 2/2, suite green); ruling: /new via thread_suffix in user_state (fresh thread, old threads kept)
 Task 11 fix: monotonic timestamps in MemoryStore (flaky ordering on Windows) — suite 46/46 twice
 Task 12: complete (..5cb0b51, tests: tests/test_e2e_core.py → 2/2, suite 48/48); ruling: sqlite CMs held in Deps.resources (GC closed connections); base-interpreter test runs bypass locked venv shim
+Final: fixed 1 Critical + 11 Important findings (reviewer ses_de8bd2e57ffeR5aPuVGZL5He2R) — suite 66/66, ruff green, commit a8a9aa7
+Final: minor (deferred): nav:model back button + HTML entity formatting of model output
+Final: Declined-to-judge rulings: live telegram/provider behaviors untestable offline — accepted, manual smoke test needed with real token
