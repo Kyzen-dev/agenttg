@@ -36,12 +36,12 @@ async def test_middleware_blocks_stranger(settings):
     mw = AuthMiddleware(settings)
     update = FakeUpdate(333)
     with pytest.raises(ApplicationHandlerStop):
-        await mw(update, None, None, None)
+        await mw(update, None)
     assert update.message.replies == ["⛔ دسترسی ندارید"]
 
 
 async def test_middleware_allows_member(settings):
     mw = AuthMiddleware(settings)
     update = FakeUpdate(222)
-    await mw(update, None, None, None)
+    await mw(update, None)
     assert update.message.replies == []
