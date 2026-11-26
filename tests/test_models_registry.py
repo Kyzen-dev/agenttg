@@ -2,10 +2,9 @@ import pytest
 from langchain_core.runnables import RunnableWithFallbacks
 from langchain_openai import ChatOpenAI
 
-from agenttg.config import ConfigError
-from agenttg.models_registry import build_main_model, build_utility_model
+from agenttg.config import ConfigError, load_settings
+from agenttg.models_registry import build_main_model
 from tests.conftest import make_yaml_with
-from agenttg.config import load_settings
 
 
 def _settings(tmp_path, monkeypatch, main="openai:gpt-4o-mini"):
