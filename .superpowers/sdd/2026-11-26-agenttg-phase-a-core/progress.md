@@ -12,3 +12,4 @@ Task 8: complete (..0a77e1e, tests: tests/test_agent_core.py → 7/7 pass, full 
 Ruling: E501 disabled globally (Persian prose lines)
 Task 9: complete (..280ddb7, tests: tests/test_streaming.py → 5/5 pass)
 Task 10: complete (..7be18a3, tests: tests/test_telegram_auth.py → 3/3 pass); ruling: PTB has no middleware API → AuthMiddleware as TypeHandler group=-1 callable
+Task 11: complete (..f2111c8, tests: tests/test_telegram_handlers.py → 7/7, tests/test_telegram_app.py → 2/2, suite green); ruling: /new via thread_suffix in user_state (fresh thread, old threads kept)

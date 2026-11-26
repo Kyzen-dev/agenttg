@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from langgraph.store.base import BaseStore
@@ -22,6 +22,15 @@ def _namespace(user_id: int) -> tuple[str, str]:
 class MemoryStore:
     def __init__(self, store: BaseStore) -> None:
         self._store = store
+        self._last_ts: datetime | None = None
+
+    def _next_ts(self) -> datetime:
+        # رزولوشن تایمر ویندوز (~۱۵ms) ممکن است timestampهای برابر بسازد و ترتیب را بشکند
+        now = datetime.now(UTC)
+        if self._last_ts is not None and now <= self._last_ts:
+            now = self._last_ts + timedelta(microseconds=1)
+        self._last_ts = now
+        return now
 
     async def remember(self, user_id: int, fact: str, category: str = "عمومی") -> None:
         await self._store.aput(
@@ -30,7 +39,7 @@ class MemoryStore:
             value={
                 "text": fact,
                 "category": category,
-                "created_at": datetime.now(UTC).isoformat(),
+                "created_at": self._next_ts().isoformat(),
             },
         )
 
