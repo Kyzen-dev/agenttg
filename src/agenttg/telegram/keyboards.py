@@ -1,0 +1,56 @@
+"""Inline keyboards: button-first navigation (no dead ends)."""
+from __future__ import annotations
+
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+
+from agenttg.memory import MemoryFact
+
+VOICE_MODES_FA = {"off": "خاموش", "on": "همیشه", "auto": "خودکار"}
+_NEXT_VOICE = {"off": "auto", "auto": "on", "on": "off"}
+
+
+def start_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("💬 گفتگو", callback_data="noop:chat"),
+                InlineKeyboardButton("⚙️ تنظیمات", callback_data="nav:settings"),
+            ],
+            [
+                InlineKeyboardButton("🧠 حافظه", callback_data="nav:memory"),
+                InlineKeyboardButton("❓ کمک", callback_data="nav:help"),
+            ],
+        ]
+    )
+
+
+def back_row() -> list[InlineKeyboardButton]:
+    return [InlineKeyboardButton("◀ بازگشت", callback_data="nav:start")]
+
+
+def settings_keyboard(voice_mode: str, is_admin: bool = False) -> InlineKeyboardMarkup:
+    rows = [
+        [
+            InlineKeyboardButton(
+                f"🎙 پاسخ صوتی: {VOICE_MODES_FA.get(voice_mode, 'خاموش')} ✓",
+                callback_data=f"set_voice:{_NEXT_VOICE.get(voice_mode, 'auto')}",
+            )
+        ]
+    ]
+    if is_admin:
+        rows.append([InlineKeyboardButton("🤖 تغییر مدل", callback_data="nav:model")])
+    rows.append(back_row())
+    return InlineKeyboardMarkup(rows)
+
+
+def memory_keyboard(facts: list[MemoryFact]) -> InlineKeyboardMarkup:
+    rows = [
+        [InlineKeyboardButton(f"🗑 {f.text[:25]}", callback_data=f"forget:{f.text[:30]}")]
+        for f in facts[:10]
+    ]
+    rows.append(back_row())
+    return InlineKeyboardMarkup(rows)
+
+
+def retry_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([[InlineKeyboardButton("🔁 تلاش مجدد", callback_data="retry:last")]])

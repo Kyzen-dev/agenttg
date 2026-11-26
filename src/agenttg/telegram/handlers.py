@@ -1,0 +1,134 @@
+"""Handler logic, decoupled from PTB (Cilla bot.py pattern: pure async + thin adapters)."""
+from __future__ import annotations
+
+import logging
+from uuid import uuid4
+
+from telegram import InlineKeyboardMarkup
+
+from agenttg.agent import Deps, build_graph, thread_id_for
+from agenttg.streaming import ResponseStreamer
+from agenttg.telegram.auth import is_admin
+from agenttg.telegram.keyboards import (
+    memory_keyboard,
+    retry_keyboard,
+    start_keyboard,
+)
+
+logger = logging.getLogger(__name__)
+
+START_TEXT = (
+    "سلام 👋 من دستیار هوشمند توییست.\n"
+    "هر سؤالی داری بپرس، ویس بفرست، یا از ابزارهایم (جستجو، حافظه، تحقیق) استفاده کن.\n"
+    "از کجا شروع کنیم؟"
+)
+HELP_TEXT = (
+    "❓ راهنما\n"
+    "• پیام متنی یا ویس بفرست تا با هم گفتگو کنیم.\n"
+    "• «امروز چندمه؟»، «آخرین خبرهای AI رو بگو»، «یادت باشه قهوه دوست دارم» نمونه‌اند.\n"
+    "• /new گفتگوی جدید · /memory حافظه · /settings تنظیمات\n"
+    "• در گروه‌ها: منشن یا ریپلای کن."
+)
+
+
+def current_thread(deps: Deps, chat_id: int) -> str:
+    suffix = deps.user_state.get(chat_id, {}).get("thread_suffix")
+    base = thread_id_for(chat_id)
+    return f"{base}-{suffix}" if suffix else base
+
+
+def voice_mode_of(deps: Deps, user_id: int) -> str:
+    return deps.user_state.get(user_id, {}).get("voice_mode", deps.settings.voice.mode)
+
+
+async def on_text(deps: Deps, chat_id: int, user_id: int, text: str, bot) -> None:
+    deps.user_state.setdefault(chat_id, {})["last_text"] = text
+    streamer = ResponseStreamer(bot, chat_id)
+    await streamer.start()
+    config = {"configurable": {"thread_id": current_thread(deps, chat_id)}}
+    context = {"user_id": user_id}
+    final_text = ""
+    try:
+        async for token, _meta in deps.graph.astream(
+            {"messages": [("user", text)]}, config=config, context=context, stream_mode="messages"
+        ):
+            content = getattr(token, "content", "")
+            if isinstance(content, list):
+                content = "".join(b.get("text", "") for b in content if isinstance(b, dict))
+            if content:
+                final_text += content
+                await streamer.update(final_text)
+        if not final_text:
+            state = await deps.graph.aget_state(config)
+            final_text = state.values["messages"][-1].content
+        await streamer.finish(final_text)
+    except Exception:
+        logger.exception("agent invocation failed for chat %s", chat_id)
+        await bot.send_message(
+            chat_id,
+            "⚠️ سرویس موقتاً در دسترس نیست. لطفاً چند لحظه بعد دوباره امتحان کنید.",
+            reply_markup=retry_keyboard(),
+        )
+
+
+async def on_new(deps: Deps, chat_id: int) -> str:
+    deps.user_state.setdefault(chat_id, {})["thread_suffix"] = uuid4().hex[:8]
+    return "🆕 گفتگوی جدید شروع شد. چطور کمکت کنم؟"
+
+
+async def on_memory_view(deps: Deps, user_id: int) -> tuple[str, InlineKeyboardMarkup]:
+    facts = await deps.memory.list_facts(user_id)
+    if not facts:
+        return "🧠 حافظه هنوز خالی است. در گفتگو بگو چیزهایی که دوست داری به‌خاطر بسپارم.", memory_keyboard([])
+    lines = "\n".join(f"• [{f.category}] {f.text}" for f in facts)
+    return f"🧠 حافظهٔ من دربارهٔ تو:\n{lines}", memory_keyboard(facts)
+
+
+async def on_forget(deps: Deps, text_prefix: str, user_id: int) -> str:
+    removed = await deps.memory.forget(user_id, text_prefix)
+    return "🗑 حذف شد." if removed else "چیزی با این مشخصات در حافظه نبود."
+
+
+async def on_settings_toggle(deps: Deps, mode: str, user_id: int) -> bool:
+    if mode not in ("off", "on", "auto"):
+        return False
+    deps.user_state.setdefault(user_id, {})["voice_mode"] = mode
+    return True
+
+
+async def on_model_set(deps: Deps, model_spec: str, user_id: int) -> str:
+    if not is_admin(deps.settings, user_id):
+        return "⛔ فقط مالک می‌تواند مدل را عوض کند."
+    deps.settings.models.main = model_spec
+    deps.graph = await build_graph(deps.settings, deps.checkpointer, deps.store)
+    return f"🤖 مدل به «{model_spec}» تغییر کرد."
+
+
+def settings_text() -> str:
+    return "⚙️ تنظیمات · خانه › تنظیمات\nمقدارها را با دکمه تغییر بده؛ ذخیره‌سازی فوری است."
+
+
+async def on_status(deps: Deps) -> str:
+    return (
+        "🟢 ربات فعال است\n"
+        f"مدل اصلی: {deps.settings.models.main}\n"
+        f"مدل کمکی: {deps.settings.models.utility}\n"
+        f"سرویس صوتی: {deps.settings.voice.cilla_base_url}"
+    )
+
+
+__all__ = [
+    "START_TEXT",
+    "HELP_TEXT",
+    "current_thread",
+    "voice_mode_of",
+    "on_text",
+    "on_new",
+    "on_memory_view",
+    "on_forget",
+    "on_settings_toggle",
+    "on_model_set",
+    "settings_text",
+    "on_status",
+    "start_keyboard",
+]

@@ -11,3 +11,4 @@ Task 7: complete (..7e558f7, tests: tests/test_tools_fetch_url.py → 3/3 pass)
 Task 8: complete (..0a77e1e, tests: tests/test_agent_core.py → 7/7 pass, full suite green); rulings: create_agent(checkpointer/store/context_schema) directly (no builder.compile); Deps dataclass not NamedTuple; ModelRequest.override(system_message=...); keep_messages param added (summarization no-op when keep>history)
 Ruling: E501 disabled globally (Persian prose lines)
 Task 9: complete (..280ddb7, tests: tests/test_streaming.py → 5/5 pass)
+Task 10: complete (..7be18a3, tests: tests/test_telegram_auth.py → 3/3 pass); ruling: PTB has no middleware API → AuthMiddleware as TypeHandler group=-1 callable

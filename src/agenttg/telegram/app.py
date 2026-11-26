@@ -1,0 +1,168 @@
+"""PTB Application wiring: handlers, callbacks, errors, scoped commands."""
+from __future__ import annotations
+
+import logging
+
+from telegram import BotCommand, BotCommandScopeChat, Update
+from telegram.ext import (
+    Application,
+    CallbackQueryHandler,
+    CommandHandler,
+    MessageHandler,
+    TypeHandler,
+    filters,
+)
+
+from agenttg.config import Settings
+from agenttg.telegram import handlers as h
+from agenttg.telegram.auth import AuthMiddleware, is_admin
+from agenttg.telegram.keyboards import settings_keyboard, start_keyboard
+
+logger = logging.getLogger(__name__)
+
+BASE_COMMANDS = [
+    ("start", "شروع و معرفی"),
+    ("new", "گفتگوی جدید"),
+    ("memory", "حافظهٔ من"),
+    ("settings", "تنظیمات"),
+    ("help", "راهنما"),
+]
+ADMIN_EXTRA = [("model", "تغییر مدل"), ("status", "وضعیت سرویس")]
+
+
+def commands_for(is_admin: bool) -> list[tuple[str, str]]:
+    return BASE_COMMANDS + (ADMIN_EXTRA if is_admin else [])
+
+
+async def _post_init(app: Application) -> None:
+    settings = app.bot_data["settings"]
+    await app.bot.set_my_commands([BotCommand(c, d) for c, d in commands_for(False)])
+    for admin_id in settings.bot.admin_ids:
+        await app.bot.set_my_commands(
+            [BotCommand(c, d) for c, d in commands_for(True)],
+            scope=BotCommandScopeChat(chat_id=admin_id),
+        )
+
+
+async def _cmd_start(update, context):
+    await update.message.reply_text(h.START_TEXT, reply_markup=start_keyboard())
+
+
+async def _cmd_new(update, context):
+    deps = context.bot_data["deps"]
+    text = await h.on_new(deps, update.effective_chat.id)
+    await update.message.reply_text(text)
+
+
+async def _cmd_memory(update, context):
+    deps = context.bot_data["deps"]
+    text, markup = await h.on_memory_view(deps, update.effective_user.id)
+    await update.message.reply_text(text, reply_markup=markup)
+
+
+async def _cmd_settings(update, context):
+    deps = context.bot_data["deps"]
+    uid = update.effective_user.id
+    await update.message.reply_text(
+        h.settings_text(),
+        reply_markup=settings_keyboard(h.voice_mode_of(deps, uid), is_admin(deps.settings, uid)),
+    )
+
+
+async def _cmd_help(update, context):
+    await update.message.reply_text(h.HELP_TEXT, reply_markup=start_keyboard())
+
+
+async def _cmd_status(update, context):
+    deps = context.bot_data["deps"]
+    if not is_admin(deps.settings, update.effective_user.id):
+        await update.message.reply_text("⛔ فقط مالک")
+        return
+    await update.message.reply_text(await h.on_status(deps))
+
+
+async def _cmd_model(update, context):
+    deps = context.bot_data["deps"]
+    uid = update.effective_user.id
+    if not context.args:
+        await update.message.reply_text("فرمت: /model provider:model — مثلاً /model openai:gpt-4o-mini")
+        return
+    await update.message.reply_text(await h.on_model_set(deps, context.args[0], uid))
+
+
+async def _on_text(update, context):
+    deps = context.bot_data["deps"]
+    await h.on_text(deps, update.effective_chat.id, update.effective_user.id, update.message.text, context.bot)
+
+
+async def _on_callback(update, context):
+    query = update.callback_query
+    await query.answer()
+    deps = context.bot_data["deps"]
+    uid = update.effective_user.id
+    chat_id = update.effective_chat.id
+    data = query.data or ""
+
+    if data == "nav:start" or data == "noop:chat":
+        await query.edit_message_text(h.START_TEXT, reply_markup=start_keyboard())
+    elif data == "nav:settings":
+        await query.edit_message_text(
+            h.settings_text(),
+            reply_markup=settings_keyboard(h.voice_mode_of(deps, uid), is_admin(deps.settings, uid)),
+        )
+    elif data == "nav:memory":
+        text, markup = await h.on_memory_view(deps, uid)
+        await query.edit_message_text(text, reply_markup=markup)
+    elif data == "nav:help":
+        await query.edit_message_text(h.HELP_TEXT, reply_markup=start_keyboard())
+    elif data == "nav:model":
+        await query.edit_message_text("برای تغییر مدل بفرست: /model provider:model")
+    elif data.startswith("set_voice:"):
+        mode = data.split(":", 1)[1]
+        await h.on_settings_toggle(deps, mode, uid)
+        await query.edit_message_text(
+            h.settings_text(),
+            reply_markup=settings_keyboard(h.voice_mode_of(deps, uid), is_admin(deps.settings, uid)),
+        )
+    elif data.startswith("forget:"):
+        await h.on_forget(deps, data.split(":", 1)[1], uid)
+        text, markup = await h.on_memory_view(deps, uid)
+        await query.edit_message_text(text, reply_markup=markup)
+    elif data == "retry:last":
+        last = deps.user_state.get(chat_id, {}).get("last_text")
+        if last:
+            await h.on_text(deps, chat_id, uid, last, context.bot)
+
+
+async def _on_error(update, context):
+    logger.error("handler error", exc_info=context.error)
+    try:
+        if update and update.effective_message:
+            await update.effective_message.reply_text("⚠️ خطای غیرمنتظره رخ داد. لطفاً دوباره تلاش کنید.")
+    except Exception:
+        logger.debug("failed to notify user about error")
+
+
+def build_application(settings: Settings, deps) -> Application:
+    app = (
+        Application.builder()
+        .token(settings.bot.token)
+        .concurrent_updates(True)
+        .post_init(_post_init)
+        .build()
+    )
+    app.bot_data["settings"] = settings
+    app.bot_data["deps"] = deps
+
+    app.add_handler(TypeHandler(Update, AuthMiddleware(settings)), group=-1)
+    app.add_handler(CommandHandler("start", _cmd_start))
+    app.add_handler(CommandHandler("new", _cmd_new))
+    app.add_handler(CommandHandler("memory", _cmd_memory))
+    app.add_handler(CommandHandler("settings", _cmd_settings))
+    app.add_handler(CommandHandler("help", _cmd_help))
+    app.add_handler(CommandHandler("status", _cmd_status))
+    app.add_handler(CommandHandler("model", _cmd_model))
+    app.add_handler(CallbackQueryHandler(_on_callback))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, _on_text))
+    app.add_error_handler(_on_error)
+    return app

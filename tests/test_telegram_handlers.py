@@ -1,0 +1,117 @@
+from types import SimpleNamespace
+
+from telegram import InlineKeyboardMarkup
+
+from agenttg.agent import Deps, thread_id_for
+from agenttg.memory import MemoryStore
+from agenttg.telegram import handlers as h
+from agenttg.telegram.keyboards import memory_keyboard, settings_keyboard, start_keyboard
+
+
+class FakeBot:
+    def __init__(self):
+        self.sent = []
+        self.edits = []
+
+    async def send_message(self, chat_id, text, reply_markup=None, **kw):
+        self.sent.append((chat_id, text, reply_markup))
+        return SimpleNamespace(message_id=len(self.sent))
+
+    async def edit_message_text(self, text, chat_id=None, message_id=None, reply_markup=None, **kw):
+        self.edits.append((text, reply_markup))
+        return SimpleNamespace(message_id=message_id or 1)
+
+
+class FakeGraph:
+    def __init__(self, tokens=("سلام ", "دنیا"), error=None):
+        self._tokens = tokens
+        self._error = error
+        self.calls = []
+
+    async def astream(self, input, config=None, context=None, stream_mode=None):
+        self.calls.append((input, config, context))
+        if self._error:
+            raise self._error
+        for t in self._tokens:
+            yield SimpleNamespace(content=t), {}
+
+
+def make_deps(settings, graph=None):
+    return Deps(
+        settings=settings,
+        graph=graph or FakeGraph(),
+        memory=MemoryStore(__import__("langgraph.store.memory", fromlist=["InMemoryStore"]).InMemoryStore()),
+        checkpointer=None,
+        store=None,
+    )
+
+
+async def test_on_text_streams_and_finishes(settings):
+    bot = FakeBot()
+    deps = make_deps(settings)
+    await h.on_text(deps, 1, 111, "سلام", bot)
+    assert bot.sent[0][1].startswith("⏳")
+    assert bot.edits[-1][0] == "سلام دنیا"
+    assert deps.graph.calls[0][1]["configurable"]["thread_id"] == thread_id_for(1)
+    assert deps.graph.calls[0][2]["user_id"] == 111
+
+
+async def test_on_text_error_returns_persian_retry(settings):
+    bot = FakeBot()
+    deps = make_deps(settings, graph=FakeGraph(error=RuntimeError("all providers down")))
+    await h.on_text(deps, 1, 111, "سلام", bot)
+    texts = [t for _, t, _ in bot.sent]
+    assert any("⚠️" in t for t in texts)
+    markup = bot.sent[-1][2]
+    assert isinstance(markup, InlineKeyboardMarkup)
+
+
+async def test_on_new_starts_fresh_thread(settings):
+    deps = make_deps(settings)
+    before = h.current_thread(deps, 1)
+    text = await h.on_new(deps, 1)
+    after = h.current_thread(deps, 1)
+    assert before != after
+    assert "🆕" in text
+
+
+async def test_memory_view_and_forget(settings):
+    deps = make_deps(settings)
+    await deps.memory.remember(111, "من قهوه دوست دارم")
+    text, markup = await h.on_memory_view(deps, 111)
+    assert "من قهوه دوست دارم" in text
+    assert isinstance(markup, InlineKeyboardMarkup)
+    result = await h.on_forget(deps, "من قهوه", 111)
+    assert "🗑" in result
+    assert await deps.memory.list_facts(111) == []
+
+
+async def test_settings_toggle_voice_mode(settings):
+    deps = make_deps(settings)
+    assert await h.on_settings_toggle(deps, "auto", 111) is True
+    assert deps.user_state[111]["voice_mode"] == "auto"
+    assert await h.on_settings_toggle(deps, "invalid", 111) is False
+
+
+async def test_model_set_admin_only(settings, monkeypatch):
+    deps = make_deps(settings)
+    denied = await h.on_model_set(deps, "openai:gpt-4o-mini", 222)
+    assert "⛔" in denied
+
+    async def fake_build_graph(settings, checkpointer, store):
+        return FakeGraph()
+
+    monkeypatch.setattr(h, "build_graph", fake_build_graph)
+    ok = await h.on_model_set(deps, "openai:gpt-4o-mini", 111)
+    assert "🤖" in ok
+    assert deps.settings.models.main == "openai:gpt-4o-mini"
+
+
+def test_keyboards():
+    kb = start_keyboard()
+    assert len(kb.inline_keyboard) == 2  # ۴ tile در دو سطر
+    sk = settings_keyboard("auto", is_admin=True)
+    labels = [b.text for row in sk.inline_keyboard for b in row]
+    assert any("✓" in lbl for lbl in labels)
+    mk = memory_keyboard([])
+    assert mk.inline_keyboard[-1][0].callback_data == "nav:start"

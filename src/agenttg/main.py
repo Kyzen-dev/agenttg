@@ -1,0 +1,52 @@
+"""Entrypoint: config → SQLite persistence → graph → PTB polling."""
+from __future__ import annotations
+
+import asyncio
+import os
+from pathlib import Path
+
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+from langgraph.store.sqlite import AsyncSqliteStore
+
+from agenttg.agent import Deps, build_graph
+from agenttg.config import Settings, load_settings
+from agenttg.memory import MemoryStore
+from agenttg.telegram.app import build_application
+
+
+async def build_deps(settings: Settings) -> Deps:
+    path = Path(settings.db.sqlite_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    checkpointer = AsyncSqliteSaver.from_conn_string(str(path))
+    await checkpointer.setup()
+    store = AsyncSqliteStore.from_conn_string(str(path))
+    await store.setup()
+    graph = await build_graph(settings, checkpointer, store)
+    return Deps(
+        settings=settings,
+        graph=graph,
+        memory=MemoryStore(store),
+        checkpointer=checkpointer,
+        store=store,
+    )
+
+
+async def _amain() -> None:
+    settings = load_settings(Path(os.environ.get("AGENTTG_CONFIG", "config.yaml")))
+    deps = await build_deps(settings)
+    app = build_application(settings, deps)
+    async with app:
+        await app.start()
+        await app.updater.start_polling(drop_pending_updates=True)
+        await asyncio.Event().wait()
+
+
+def main() -> None:
+    try:
+        asyncio.run(_amain())
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()
