@@ -6,3 +6,4 @@ Ruling: ruff.exe locked in project dir (OneDrive sync) → run copied binary fro
 Task 3: complete (..c166fcd, tests: tests/test_memory.py → 5/5 pass); ruling: venv relocated to C:\Users\g\.venvs\agenttg via UV_PROJECT_ENVIRONMENT (OneDrive locks)
 Task 4: complete (..cdd76ca, tests: tests/test_prompts.py → 2/2 pass)
 Task 5: complete (..9d8bc1f, tests: tests/test_tools_datetime.py → 1/1 pass; ruling: اعداد فارسی در خروجی ابزار طبق spec)
+Task 6: complete (..02878d1, tests: tests/test_tools_web_search.py → 4/4 pass)
