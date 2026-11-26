@@ -1,0 +1,41 @@
+"""Model factory: provider specs → chat models with fallback chains."""
+from __future__ import annotations
+
+import os
+
+from langchain.chat_models import init_chat_model
+from langchain_core.language_models import BaseChatModel
+from langchain_openai import ChatOpenAI
+
+from agenttg.config import ConfigError, Settings
+
+
+def _build_one(spec: str, settings: Settings) -> BaseChatModel:
+    if ":" not in spec:
+        raise ConfigError(f"فرمت مدل نامعتبر است (provider:model لازم است): {spec}")
+    if spec.startswith("openai-compatible:"):
+        if not settings.models.base_url:
+            raise ConfigError("برای openai-compatible مقدار models.base_url لازم است")
+        env_name = settings.models.api_key_env_map.get("openai-compatible")
+        api_key = os.environ.get(env_name) if env_name else None
+        return ChatOpenAI(
+            model=spec.split(":", 1)[1],
+            base_url=settings.models.base_url,
+            api_key=api_key,
+        )
+    try:
+        return init_chat_model(spec)
+    except Exception as exc:
+        raise ConfigError(f"مدل ناشناخته یا نامعتبر: {spec} ({exc})") from exc
+
+
+def build_main_model(settings: Settings) -> BaseChatModel:
+    main = _build_one(settings.models.main, settings)
+    fallbacks = [_build_one(f, settings) for f in settings.models.fallbacks]
+    if fallbacks:
+        return main.with_fallbacks(fallbacks)
+    return main
+
+
+def build_utility_model(settings: Settings) -> BaseChatModel:
+    return _build_one(settings.models.utility, settings)

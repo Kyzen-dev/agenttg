@@ -1,0 +1,52 @@
+import pytest
+from langchain_core.runnables import RunnableWithFallbacks
+from langchain_openai import ChatOpenAI
+
+from agenttg.config import ConfigError
+from agenttg.models_registry import build_main_model, build_utility_model
+from tests.conftest import make_yaml_with
+from agenttg.config import load_settings
+
+
+def _settings(tmp_path, monkeypatch, main="openai:gpt-4o-mini"):
+    monkeypatch.setenv("BOT_TOKEN", "t")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+    cfg = make_yaml_with("${BOT_TOKEN}", tmp_path)
+    cfg.write_text(
+        cfg.read_text(encoding="utf-8").replace("main: openai:gpt-4o-mini", f"main: {main}"),
+        encoding="utf-8",
+    )
+    return load_settings(cfg)
+
+
+def test_openai_compatible_uses_base_url(tmp_path, monkeypatch):
+    s = _settings(tmp_path, monkeypatch, main="openai-compatible:qwen")
+    s.models.base_url = "http://localhost:11434/v1"
+    model = build_main_model(s)
+    # openai-compatible + fallback anthropic → RunnableWithFallbacks
+    assert isinstance(model, RunnableWithFallbacks)
+    main = model.runnable
+    assert isinstance(main, ChatOpenAI)
+    assert main.openai_api_base == "http://localhost:11434/v1"
+    assert main.model_name == "qwen"
+
+
+def test_fallback_chain_order(tmp_path, monkeypatch):
+    s = _settings(tmp_path, monkeypatch)
+    model = build_main_model(s)
+    assert isinstance(model, RunnableWithFallbacks)
+    assert len(model.fallbacks) == 1
+
+
+def test_no_fallbacks_returns_plain_model(tmp_path, monkeypatch):
+    s = _settings(tmp_path, monkeypatch)
+    s.models.fallbacks = []
+    model = build_main_model(s)
+    assert not isinstance(model, RunnableWithFallbacks)
+
+
+def test_unknown_provider_raises_persian(tmp_path, monkeypatch):
+    s = _settings(tmp_path, monkeypatch, main="unknown:foo")
+    with pytest.raises(ConfigError, match="unknown:foo"):
+        build_main_model(s)
