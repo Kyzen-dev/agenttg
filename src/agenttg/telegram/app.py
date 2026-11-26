@@ -52,6 +52,12 @@ async def _post_init(app: Application) -> None:
             [BotCommand(c, d) for c, d in commands_for(True)],
             scope=BotCommandScopeChat(chat_id=admin_id),
         )
+    if settings.webapp.enabled:
+        from telegram import MenuButtonWebApp, WebAppInfo
+
+        await app.bot.set_chat_menu_button(
+            menu_button=MenuButtonWebApp(text="🎛 پنل", web_app=WebAppInfo(url=settings.webapp.public_url))
+        )
 
 
 async def _cmd_start(update, context):

@@ -78,6 +78,13 @@ class ToolSettings(BaseModel):
     image_enabled: bool = False
 
 
+class WebappSettings(BaseModel):
+    enabled: bool = True
+    host: str = "127.0.0.1"
+    port: int = 8766
+    public_url: str = "http://127.0.0.1:8766"
+
+
 class Settings(BaseModel):
     bot: BotSettings
     models: ModelsSettings
@@ -85,6 +92,7 @@ class Settings(BaseModel):
     db: DbSettings = DbSettings()
     voice: VoiceSettings = VoiceSettings()
     tools: ToolSettings = ToolSettings()
+    webapp: WebappSettings = WebappSettings()
     mcp_servers: dict[str, Any] = Field(default_factory=dict)
 
 

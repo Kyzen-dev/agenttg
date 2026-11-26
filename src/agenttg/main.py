@@ -51,10 +51,29 @@ async def _amain() -> None:
     settings = load_settings(Path(os.environ.get("AGENTTG_CONFIG", "config.yaml")))
     deps = await build_deps(settings)
     app = build_application(settings, deps)
+
+    webapp_server = None
+    if settings.webapp.enabled:
+        import uvicorn
+
+        from agenttg.webapp.api import create_webapp
+
+        webapp_server = uvicorn.Server(
+            uvicorn.Config(
+                create_webapp(deps),
+                host=settings.webapp.host,
+                port=settings.webapp.port,
+                log_level="warning",
+            )
+        )
+
     async with app:
         await app.start()
         await app.updater.start_polling(drop_pending_updates=True)
-        await asyncio.Event().wait()
+        if webapp_server is not None:
+            await webapp_server.serve()
+        else:
+            await asyncio.Event().wait()
 
 
 def main() -> None:
