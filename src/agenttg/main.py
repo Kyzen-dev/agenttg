@@ -17,9 +17,11 @@ from agenttg.telegram.app import build_application
 async def build_deps(settings: Settings) -> Deps:
     path = Path(settings.db.sqlite_path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    checkpointer = AsyncSqliteSaver.from_conn_string(str(path))
+    saver_cm = AsyncSqliteSaver.from_conn_string(str(path))
+    checkpointer = await saver_cm.__aenter__()
     await checkpointer.setup()
-    store = AsyncSqliteStore.from_conn_string(str(path))
+    store_cm = AsyncSqliteStore.from_conn_string(str(path))
+    store = await store_cm.__aenter__()
     await store.setup()
     graph = await build_graph(settings, checkpointer, store)
     return Deps(
@@ -28,6 +30,7 @@ async def build_deps(settings: Settings) -> Deps:
         memory=MemoryStore(store),
         checkpointer=checkpointer,
         store=store,
+        resources=[saver_cm, store_cm],
     )
 
 

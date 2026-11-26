@@ -81,6 +81,7 @@ class Deps:
     checkpointer: Any
     store: BaseStore
     user_state: dict[int, dict[str, Any]] = field(default_factory=dict)
+    resources: list[Any] = field(default_factory=list)  # context managerهای باز (برای بستن در shutdown)
 
 
 def thread_id_for(chat_id: int) -> str:
