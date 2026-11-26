@@ -1,0 +1,41 @@
+- generic [active] [ref=e1]:
+  - generic [ref=e2]:
+    - banner [ref=e3]:
+      - generic [ref=e4]: 🤖
+      - generic [ref=e5]:
+        - heading "دستیار هوشمند" [level=1] [ref=e6]
+        - paragraph [ref=e7]: پنل تنظیمات و کنترل
+    - navigation [ref=e8]:
+      - button "⚙️ تنظیمات" [ref=e9] [cursor=pointer]
+      - button "🧠 حافظه" [ref=e10] [cursor=pointer]
+    - main [ref=e11]:
+      - generic [ref=e12]:
+        - generic [ref=e13]:
+          - heading "پاسخ صوتی" [level=2] [ref=e14]
+          - generic [ref=e15]:
+            - button "خاموش" [ref=e16] [cursor=pointer]
+            - button "خودکار" [ref=e17] [cursor=pointer]
+            - button "همیشه" [ref=e18] [cursor=pointer]
+          - paragraph [ref=e19]: در حالت خودکار، اگر ویس بفرستید پاسخ هم صوتی می‌آید.
+        - generic [ref=e20]:
+          - heading "مدل سنتز صدا (Cilla)" [level=2] [ref=e21]
+          - generic [ref=e22]:
+            - generic [ref=e23]: مدل
+            - strong [ref=e24]: —
+          - generic [ref=e25]:
+            - generic [ref=e26]: صدا
+            - strong [ref=e27]: —
+        - generic [ref=e28]:
+          - heading "مدل زبانی" [level=2] [ref=e29]
+          - generic [ref=e30]:
+            - generic [ref=e31]: مدل اصلی
+            - strong [ref=e32]: —
+        - generic [ref=e33]:
+          - heading "پرسونا" [level=2] [ref=e34]
+          - generic [ref=e35]:
+            - generic [ref=e36]: نام
+            - strong [ref=e37]: —
+          - generic [ref=e38]:
+            - generic [ref=e39]: لحن
+            - strong [ref=e40]: —
+  - generic [ref=e41]: ⚠️ احراز هویت ناموفق — پنل را از داخل تلگرام باز کنید
