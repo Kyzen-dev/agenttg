@@ -3,3 +3,4 @@ Pre-flight: self-consistent interfaces; ruling: bash task scripts not runnable o
 Task 1: complete (commits 60e5592..63dd18a, tests: uv run python -m pytest tests/test_config.py → 3/3 pass; ruff green)
 Task 2: complete (commits ..4fdc0f2, tests: uv run python -m pytest tests/test_models_registry.py → 4/4 pass; ruff green; ruling: RunnableWithFallbacks.runnable not .bound — test assumption fixed)
 Ruling: ruff.exe locked in project dir (OneDrive sync) → run copied binary from Temp\opencode\ruff-x.exe
+Task 3: complete (..c166fcd, tests: tests/test_memory.py → 5/5 pass); ruling: venv relocated to C:\Users\g\.venvs\agenttg via UV_PROJECT_ENVIRONMENT (OneDrive locks)
