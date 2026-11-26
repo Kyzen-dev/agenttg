@@ -1,0 +1,7 @@
+# preset-github — سرور رسمی GitHub MCP (پیش‌فرض read-only)
+# امنیت: فقط repoهای عمومی یا توکن با حداقل دسترسی (read:issues, read:pull_requests).
+github:
+  command: npx
+  args: ["-y", "@modelcontextprotocol/server-github"]
+  env:
+    GITHUB_PERSONAL_ACCESS_TOKEN: ${GITHUB_TOKEN}

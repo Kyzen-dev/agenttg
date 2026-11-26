@@ -1,0 +1,94 @@
+import asyncio
+from types import SimpleNamespace
+
+from fastmcp import Client
+
+from agenttg.telegram_actions.approvals import ApprovalManager
+from agenttg.telegram_actions.server import build_server
+
+
+class FakeActionsBot:
+    def __init__(self):
+        self.sent = []
+        self.pinned = []
+        self.deleted = []
+
+    async def send_message(self, chat_id, text, reply_markup=None, **kw):
+        self.sent.append((chat_id, text))
+        return SimpleNamespace(message_id=42)
+
+    async def pin_chat_message(self, chat_id, message_id, **kw):
+        self.pinned.append((chat_id, message_id))
+
+    async def delete_message(self, chat_id, message_id, **kw):
+        self.deleted.append((chat_id, message_id))
+
+    async def get_chat(self, chat_id):
+        return SimpleNamespace(id=chat_id, title="گروه تست", type="group")
+
+    async def set_message_reaction(self, chat_id, message_id, reaction=None):
+        return True
+
+    async def send_poll(self, chat_id, question, options):
+        return SimpleNamespace(message_id=43)
+
+
+async def _server(settings, tmp_path):
+    settings.db.sqlite_path = tmp_path / "core.db"
+    bot = FakeActionsBot()
+    mcp = await build_server(settings, bot=bot)
+    return mcp, bot
+
+
+async def test_read_tools(settings, tmp_path):
+    mcp, bot = await _server(settings, tmp_path)
+    from agenttg.telegram_actions.journal import MessageJournal
+    from agenttg.telegram_actions.server import actions_db_path
+
+    j = MessageJournal(actions_db_path(settings))
+    await j.setup()
+    await j.record(-100, 1, "علی", "سلام بچه‌ها")
+
+    async with Client(mcp) as client:
+        result = await client.call_tool("search_chat_history", {"chat_id": -100})
+        assert "سلام بچه‌ها" in result.data
+        info = await client.call_tool("get_chat_info", {"chat_id": -100})
+        assert info.data["title"] == "گروه تست"
+
+
+async def test_write_tool_send_message(settings, tmp_path):
+    mcp, bot = await _server(settings, tmp_path)
+    async with Client(mcp) as client:
+        result = await client.call_tool("send_message", {"chat_id": 1, "text": "سلام"})
+        assert "✅" in result.data
+    assert (1, "سلام") in bot.sent
+
+
+async def test_sensitive_pin_with_approval(settings, tmp_path):
+    mcp, bot = await _server(settings, tmp_path)
+    approvals = ApprovalManager(str(tmp_path / "actions.db"))
+    await approvals.setup()
+
+    async with Client(mcp) as client:
+        task = asyncio.create_task(client.call_tool("pin_message", {"chat_id": -100, "message_id": 5}))
+        await asyncio.sleep(0.3)
+        assert bot.pinned == []  # هنوز اجرا نشده — منتظر تأیید
+        assert any("⚠️" in t for _, t in bot.sent)  # درخواست تأیید برای مالک اومده
+        await approvals.resolve(1, True, approver_id=111)
+        result = await task
+        assert "📌" in result.data
+    assert bot.pinned == [(-100, 5)]
+
+
+async def test_sensitive_delete_denied(settings, tmp_path):
+    mcp, bot = await _server(settings, tmp_path)
+    approvals = ApprovalManager(str(tmp_path / "actions.db"))
+    await approvals.setup()
+
+    async with Client(mcp) as client:
+        task = asyncio.create_task(client.call_tool("delete_messages", {"chat_id": -100, "message_ids": [1, 2]}))
+        await asyncio.sleep(0.3)
+        await approvals.resolve(1, False, approver_id=111)
+        result = await task
+        assert "❌" in result.data
+    assert bot.deleted == []

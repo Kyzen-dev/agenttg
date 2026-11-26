@@ -32,4 +32,9 @@ tools:
   tavily_api_key: ${TAVILY_API_KEY}
   image_enabled: false
 
-mcp_servers: {}                      # فاز C: سرورهای MCP از presets
+mcp_servers: {}                      # فاز C فعال است؛ نمونه‌ها در presets/
+# مثال فعال‌سازی telegram-actions:
+# mcp_servers:
+#   telegram-actions:
+#     command: uv
+#     args: ["run", "python", "-m", "agenttg.telegram_actions.server"]

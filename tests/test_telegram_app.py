@@ -17,5 +17,5 @@ def test_commands_for_scopes():
     base = commands_for(False)
     admin = commands_for(True)
     assert len(base) == 5
-    assert len(admin) == 7
+    assert len(admin) == 8
     assert ("model", "تغییر مدل") in admin

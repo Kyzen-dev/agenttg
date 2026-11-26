@@ -18,3 +18,4 @@ Task 12: complete (..5cb0b51, tests: tests/test_e2e_core.py → 2/2, suite 48/48
 Final: fixed 1 Critical + 11 Important findings (reviewer ses_de8bd2e57ffeR5aPuVGZL5He2R) — suite 66/66, ruff green, commit a8a9aa7
 Final: minor (deferred): nav:model back button + HTML entity formatting of model output
 Final: Declined-to-judge rulings: live telegram/provider behaviors untestable offline — accepted, manual smoke test needed with real token
+Phase B tasks B1-B3: complete (..2376b28, suite 80/80, ruff green)

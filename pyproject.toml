@@ -5,7 +5,7 @@ description = "دستیار هوشمند تلگرام — LangGraph + MCP + صو
 requires-python = ">=3.11"
 dependencies = [
     "python-telegram-bot>=21.10",
-    "langchain>=1.0",
+    "langchain[mcp]>=1.4",
     "langgraph>=1.0",
     "langgraph-checkpoint-sqlite>=2",
     "langchain-openai>=1.0",
@@ -17,6 +17,10 @@ dependencies = [
     "tenacity>=8.0",
     "jdatetime>=5.0",
     "ddgs>=9.0",
+    "fastmcp>=4.2.6",
+    "mcp>=2.3.0",
+    "fastmcp-slim[client]>=4.2.6",
+    "pywin32>=312 ; sys_platform == 'win32'",
 ]
 
 [dependency-groups]

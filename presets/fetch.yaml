@@ -1,0 +1,4 @@
+# preset-fetch — خواندن صفحات وب از طریق MCP (جایگزین/مکمل fetch_url بومی)
+fetch:
+  command: uvx
+  args: ["mcp-server-fetch"]

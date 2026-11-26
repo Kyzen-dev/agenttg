@@ -1,0 +1,5 @@
+# preset-sqlite — سرور رسمی SQLite MCP (فقط خواندنی توصیه می‌شود)
+# امنیت: فایل DB را read-only نگه دارید؛ مسیر نمونه را عوض کنید.
+sqlite:
+  command: uvx
+  args: ["mcp-server-sqlite", "--db-path", "data/sample.db"]

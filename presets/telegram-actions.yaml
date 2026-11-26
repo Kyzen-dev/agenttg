@@ -1,0 +1,11 @@
+# پیکربندی نمونه: سرور first-party telegram-actions (FastMCP)
+# این محتوا را در کلید mcp_servers فایل config.yaml کپی کنید.
+# امنیت: اکشن‌های حساس (pin/delete/ban/…) نیازمند تأیید inline مالک‌اند؛ audit در actions.db.
+telegram-actions:
+  command: uv
+  args: ["run", "python", "-m", "agenttg.telegram_actions.server"]
+  env:
+    AGENTTG_CONFIG: config.yaml
+# حالت HTTP (برای سرور لینوکس): ابتدا TG_ACTIONS_TRANSPORT=http را اجرا کنید سپس:
+# telegram-actions:
+#   url: http://127.0.0.1:8765/mcp

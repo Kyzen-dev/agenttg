@@ -11,6 +11,7 @@ from langchain_core.messages import SystemMessage
 from langgraph.store.base import BaseStore
 
 from agenttg.config import Settings
+from agenttg.mcp_client import load_mcp_tools
 from agenttg.memory import MemoryStore
 from agenttg.models_registry import build_main_model, build_utility_model
 from agenttg.prompts import build_system_prompt
@@ -66,7 +67,7 @@ async def build_graph(
     ]
     return create_agent(
         model=model,
-        tools=build_core_tools(settings),
+        tools=build_core_tools(settings) + await load_mcp_tools(settings.mcp_servers),
         middleware=middleware,
         checkpointer=checkpointer,
         store=store,

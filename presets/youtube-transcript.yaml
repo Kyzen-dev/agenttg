@@ -1,0 +1,4 @@
+# preset-youtube-transcript — زیرنویس ویدیوهای یوتیوب از طریق MCP
+youtube-transcript:
+  command: uvx
+  args: ["youtube-transcript-mcp"]

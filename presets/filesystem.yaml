@@ -1,0 +1,6 @@
+# preset-filesystem — سرور رسمی MCP فایل‌سیستم (فقط دایرکتوری مشخص‌شده)
+# امنیت: مسیر را محدود به یک پوشهٔ workspace کنید؛ هرگز ریشهٔ درایو نه.
+# نصب‌کننده: Node.js لازم است (npx).
+filesystem:
+  command: npx
+  args: ["-y", "@modelcontextprotocol/server-filesystem", "C:\\workspace"]

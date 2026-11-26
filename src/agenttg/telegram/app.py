@@ -17,6 +17,10 @@ from agenttg.config import Settings
 from agenttg.telegram import handlers as h
 from agenttg.telegram.auth import AuthMiddleware, is_admin
 from agenttg.telegram.keyboards import settings_keyboard, start_keyboard
+from agenttg.telegram_actions.approvals import ApprovalManager
+from agenttg.telegram_actions.audit import AuditLog
+from agenttg.telegram_actions.journal import MessageJournal
+from agenttg.telegram_actions.server import actions_db_path
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +31,7 @@ BASE_COMMANDS = [
     ("voice", "حالت پاسخ صوتی"),
     ("help", "راهنما"),
 ]
-ADMIN_EXTRA = [("model", "تغییر مدل"), ("status", "وضعیت سرویس")]
+ADMIN_EXTRA = [("model", "تغییر مدل"), ("status", "وضعیت سرویس"), ("audit", "گزارش اکشن‌ها")]
 
 
 def commands_for(is_admin: bool) -> list[tuple[str, str]]:
@@ -36,6 +40,12 @@ def commands_for(is_admin: bool) -> list[tuple[str, str]]:
 
 async def _post_init(app: Application) -> None:
     settings = app.bot_data["settings"]
+    journal = MessageJournal(actions_db_path(settings))
+    await journal.setup()
+    app.bot_data["journal"] = journal
+    approvals = ApprovalManager(actions_db_path(settings))
+    await approvals.setup()
+    app.bot_data["approvals"] = approvals
     await app.bot.set_my_commands([BotCommand(c, d) for c, d in commands_for(False)])
     for admin_id in settings.bot.admin_ids:
         await app.bot.set_my_commands(
@@ -79,6 +89,25 @@ async def _cmd_status(update, context):
         await update.message.reply_text("⛔ فقط مالک")
         return
     await update.message.reply_text(await h.on_status(deps))
+
+
+async def _cmd_audit(update, context):
+    deps = context.bot_data["deps"]
+    if not is_admin(deps.settings, update.effective_user.id):
+        await update.message.reply_text("⛔ فقط مالک")
+        return
+    audit = AuditLog(actions_db_path(deps.settings))
+    rows = await audit.recent(10)
+    if not rows:
+        await update.message.reply_text("هنوز اکشنی ثبت نشده است.")
+        return
+    import time
+
+    lines = [
+        f"• {r['action']} ← {r['target']} | {r['result']} | {time.strftime('%H:%M', time.localtime(r['ts']))}"
+        for r in rows
+    ]
+    await update.message.reply_text("📜 آخرین اکشن‌ها:\n" + "\n".join(lines))
 
 
 async def _cmd_voice(update, context):
@@ -126,6 +155,11 @@ async def _on_text(update, context):
     message = update.message
     text = message.text or ""
     if update.effective_chat.type != "private":
+        journal = context.bot_data.get("journal")
+        if journal is not None:
+            await journal.record(
+                update.effective_chat.id, message.message_id, update.effective_user.full_name or "", text
+            )
         bot_username = context.bot.username
         mentioned = bool(bot_username) and f"@{bot_username}" in text
         replied_to_bot = (
@@ -181,6 +215,17 @@ async def _on_callback(update, context):
             await h.on_text(deps, chat_id, uid, last, context.bot)
     elif data == "stop:gen":
         deps.user_state.setdefault(chat_id, {})["stop"] = True
+    elif data.startswith(("approve:", "deny:")):
+        if not is_admin(deps.settings, uid):
+            await query.answer("⛔ فقط مالک", show_alert=True)
+            return
+        approvals = context.bot_data["approvals"]
+        approved = data.startswith("approve:")
+        ok = await approvals.resolve(int(data.split(":", 1)[1]), approved, uid)
+        suffix = "✅ تأیید و اجرا شد" if ok and approved else "❌ رد شد" if ok else "⏱ منقضی یا نامعتبر"
+        await query.edit_message_text(f"{query.message.text}\n\n{suffix}")
+    elif data == "stop:gen":
+        deps.user_state.setdefault(chat_id, {})["stop"] = True
 
 
 async def _on_error(update, context):
@@ -210,6 +255,7 @@ def build_application(settings: Settings, deps) -> Application:
     app.add_handler(CommandHandler("settings", _cmd_settings))
     app.add_handler(CommandHandler("help", _cmd_help))
     app.add_handler(CommandHandler("status", _cmd_status))
+    app.add_handler(CommandHandler("audit", _cmd_audit))
     app.add_handler(CommandHandler("model", _cmd_model))
     app.add_handler(CommandHandler("voice", _cmd_voice))
     app.add_handler(CallbackQueryHandler(_on_callback))
