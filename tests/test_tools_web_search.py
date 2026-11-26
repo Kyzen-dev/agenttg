@@ -1,4 +1,5 @@
 import httpx
+import pytest
 
 from agenttg.config import ToolSettings
 from agenttg.tools.web_search import web_search_tool
@@ -61,3 +62,19 @@ async def test_both_fail_returns_persian_message(respx_mock, monkeypatch):
     tool = web_search_tool(ToolSettings(tavily_api_key="tv-key"))
     out = await tool.ainvoke({"query": "تست"})
     assert "🔍" in out
+
+
+async def test_ddg_timeout_raises(monkeypatch):
+    import asyncio
+    import time
+
+    from agenttg.tools.web_search import _ddg
+
+    class SlowDDGS:
+        def text(self, query, max_results=5):
+            time.sleep(1)
+            return []
+
+    monkeypatch.setattr("agenttg.tools.web_search.DDGS", lambda: SlowDDGS())
+    with pytest.raises(asyncio.TimeoutError):
+        await _ddg("تست", 5, timeout=0.05)

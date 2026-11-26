@@ -1,9 +1,12 @@
-"""Fetch a URL and return clean readable text (capped)."""
+"""Fetch a URL safely: SSRF egress policy, redirect revalidation, byte-capped read."""
 from __future__ import annotations
 
+import ipaddress
 import logging
 import re
+import socket
 from html import unescape
+from urllib.parse import urljoin, urlparse
 
 import httpx
 from langchain_core.tools import BaseTool, tool
@@ -11,7 +14,9 @@ from langchain_core.tools import BaseTool, tool
 logger = logging.getLogger(__name__)
 
 MAX_CHARS = 8000
+MAX_BYTES = 2_000_000
 _UA = {"User-Agent": "AgentTg/0.1 (+https://github.com/agenttg)"}
+_FAIL = "🔗 صفحه باز نشد: {reason}. لطفاً لینک را بررسی کنید."
 
 
 def html_to_text(html: str) -> str:
@@ -21,18 +26,71 @@ def html_to_text(html: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def fetch_url_tool(client_factory=httpx.AsyncClient) -> BaseTool:
+def _ip_blocked(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    return (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_reserved
+        or ip.is_multicast
+        or ip.is_unspecified
+    )
+
+
+def _default_resolver(host: str) -> list[str]:
+    return [info[4][0] for info in socket.getaddrinfo(host, 443)]
+
+
+def validate_url(url: str, resolver=_default_resolver) -> None:
+    """فقط http(s) و فقط مقصدهای عمومی؛ هر IP خصوصی/لوکال مسدود است (ضد SSRF)."""
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError("آدرس نامعتبر")
+    host = parsed.hostname
+    try:
+        if _ip_blocked(ipaddress.ip_address(host)):
+            raise ValueError("مقصد غیرمجاز (آدرس خصوصی)")
+        return  # IP عمومی به‌صورت literal — بدون نیاز به DNS
+    except ValueError as exc:
+        if "مقصد غیرمجاز" in str(exc):
+            raise
+    for ip_str in resolver(host):
+        if _ip_blocked(ipaddress.ip_address(ip_str)):
+            raise ValueError("مقصد غیرمجاز (آدرس خصوصی)")
+
+
+def fetch_url_tool(client_factory=httpx.AsyncClient, resolver=_default_resolver) -> BaseTool:
     @tool
     async def fetch_url(url: str) -> str:
         """محتوای متنی یک صفحهٔ وب را می‌خواند. برای خواندن لینک‌هایی که کاربر می‌فرستد یا نتایج جستجو استفاده کن."""
+        current = url
         try:
-            async with client_factory(timeout=15, headers=_UA, follow_redirects=True) as client:
-                resp = await client.get(url)
-                resp.raise_for_status()
+            async with client_factory(timeout=15, headers=_UA, follow_redirects=False) as client:
+                for _ in range(4):
+                    validate_url(current, resolver)
+                    async with client.stream("GET", current) as resp:
+                        if resp.status_code in (301, 302, 303, 307, 308):
+                            location = resp.headers.get("location")
+                            if not location:
+                                return _FAIL.format(reason="ریدایرکت نامعتبر")
+                            current = urljoin(current, location)
+                            continue
+                        resp.raise_for_status()
+                        data = b""
+                        async for chunk in resp.aiter_bytes():
+                            data += chunk
+                            if len(data) >= MAX_BYTES:
+                                break
+                        html = data.decode(resp.encoding or "utf-8", errors="replace")
+                        break
+                else:
+                    return _FAIL.format(reason="تعداد ریدایرکت بیش از حد")
+        except ValueError as exc:
+            return _FAIL.format(reason=str(exc))
         except Exception as exc:
             logger.warning("fetch_url failed for %s: %s", url, exc)
-            return f"🔗 صفحه باز نشد: {type(exc).__name__}. لطفاً لینک را بررسی کنید."
-        text = html_to_text(resp.text)
+            return _FAIL.format(reason=type(exc).__name__)
+        text = html_to_text(html)
         if not text:
             return "🔗 صفحه متن قابل خواندنی نداشت."
         if len(text) > MAX_CHARS:

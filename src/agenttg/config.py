@@ -10,6 +10,9 @@ import yaml
 from pydantic import BaseModel, Field
 
 _ENV_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+_FULL_ENV_RE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$")
+# این متغیرها اختیاری‌اند؛ نبودنشان خطا نیست (None می‌شوند)
+OPTIONAL_ENV_VARS = {"TAVILY_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY"}
 
 
 class ConfigError(Exception):
@@ -18,9 +21,15 @@ class ConfigError(Exception):
 
 def _resolve(value: Any) -> Any:
     if isinstance(value, str):
+        full = _FULL_ENV_RE.match(value)
+        if full and full.group(1) not in os.environ and full.group(1) in OPTIONAL_ENV_VARS:
+            return None
+
         def repl(m: re.Match) -> str:
             name = m.group(1)
             if name not in os.environ:
+                if name in OPTIONAL_ENV_VARS:
+                    return ""
                 raise ConfigError(f"متغیر محیطی {name} تنظیم نشده است")
             return os.environ[name]
 

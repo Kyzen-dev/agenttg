@@ -41,3 +41,11 @@ async def test_injection_text_format_and_cap(mem):
     text = await mem.injection_text(111)
     assert "🧠" in text
     assert text.count("\n- [") == 50
+
+
+async def test_injection_total_budget(mem):
+    for _ in range(50):
+        await mem.remember(111, "الف" * 400)
+    text = await mem.injection_text(111)
+    assert len(text) < 2200
+    assert "🧠" in text

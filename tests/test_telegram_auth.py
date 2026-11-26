@@ -22,6 +22,7 @@ class FakeUpdate:
     def __init__(self, uid):
         self.message = FakeMessage(uid)
         self.effective_user = FakeUser(uid)
+        self.effective_chat = type("Chat", (), {"type": "private", "id": 1})()
 
 
 def test_is_allowed_and_admin(settings):

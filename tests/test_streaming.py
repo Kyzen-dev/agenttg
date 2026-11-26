@@ -91,3 +91,41 @@ async def test_cancel(clock):
     await s.start()
     await s.cancel()
     assert "⛔" in bot.edits[-1]
+
+
+async def test_chunk_respects_utf16_emoji(clock):
+    from agenttg.streaming import _chunk_text, _utf16_len
+
+    text = "😀" * 2500  # ۵۰۰۰ واحد UTF-16
+    chunks = _chunk_text(text)
+    assert len(chunks) == 2
+    assert all(_utf16_len(c) <= 3900 for c in chunks)
+    assert "".join(chunks) == text
+
+
+async def test_continuation_send_retries_429(clock, monkeypatch):
+    sleeps = []
+
+    async def fake_sleep(x):
+        sleeps.append(x)
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+
+    class FlakySendBot(FakeBot):
+        def __init__(self):
+            super().__init__()
+            self._flaky_done = False
+
+        async def send_message(self, chat_id, text, reply_markup=None, **kw):
+            if self.sent and not self._flaky_done:  # اولین continuation
+                self._flaky_done = True
+                raise RetryAfter(1)
+            return await super().send_message(chat_id, text, reply_markup, **kw)
+
+    bot = FlakySendBot()
+    s = ResponseStreamer(bot, 1)
+    await s.start()
+    long_text = ("خط متن\n" * 2000)[:10000]
+    msgs = await s.finish(long_text)
+    assert len(msgs) == 3
+    assert sleeps == [1]

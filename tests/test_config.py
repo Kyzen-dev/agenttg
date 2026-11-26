@@ -33,3 +33,27 @@ def test_openai_compatible_settings(tmp_path, monkeypatch):
     s = load_settings(cfg)
     assert s.models.main == "openai-compatible:qwen"
     assert s.models.base_url == "http://localhost:11434/v1"
+
+
+def test_optional_tavily_missing_resolves_none(tmp_path, monkeypatch):
+    monkeypatch.setenv("BOT_TOKEN", "t")
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    cfg = make_yaml_with("${BOT_TOKEN}", tmp_path)
+    cfg.write_text(
+        cfg.read_text(encoding="utf-8").replace("tavily_api_key: null", "tavily_api_key: ${TAVILY_API_KEY}"),
+        encoding="utf-8",
+    )
+    s = load_settings(cfg)
+    assert s.tools.tavily_api_key is None
+
+
+def test_load_env_file(tmp_path, monkeypatch):
+    import os
+
+    from agenttg.main import load_env_file
+
+    monkeypatch.delenv("MY_TEST_VAR", raising=False)
+    env = tmp_path / ".env"
+    env.write_text("MY_TEST_VAR=hello\n# comment\n\n", encoding="utf-8")
+    load_env_file(env)
+    assert os.environ["MY_TEST_VAR"] == "hello"

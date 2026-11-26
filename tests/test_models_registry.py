@@ -3,7 +3,7 @@ from langchain_core.runnables import RunnableWithFallbacks
 from langchain_openai import ChatOpenAI
 
 from agenttg.config import ConfigError, load_settings
-from agenttg.models_registry import build_main_model
+from agenttg.models_registry import build_main_model, build_utility_model
 from tests.conftest import make_yaml_with
 
 
@@ -26,6 +26,8 @@ def test_openai_compatible_uses_base_url(tmp_path, monkeypatch):
     # openai-compatible + fallback anthropic → RunnableWithFallbacks
     assert isinstance(model, RunnableWithFallbacks)
     main = model.runnable
+    if hasattr(main, "bound"):  # with_retry wrapper
+        main = main.bound
     assert isinstance(main, ChatOpenAI)
     assert main.openai_api_base == "http://localhost:11434/v1"
     assert main.model_name == "qwen"
@@ -49,3 +51,29 @@ def test_unknown_provider_raises_persian(tmp_path, monkeypatch):
     s = _settings(tmp_path, monkeypatch, main="unknown:foo")
     with pytest.raises(ConfigError, match="unknown:foo"):
         build_main_model(s)
+
+
+def test_openai_compatible_keyless(tmp_path, monkeypatch):
+    s = _settings(tmp_path, monkeypatch, main="openai-compatible:qwen")
+    s.models.base_url = "http://localhost:11434/v1"
+    s.models.utility = "openai-compatible:qwen"
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    model = build_utility_model(s)
+    assert isinstance(model, ChatOpenAI)
+
+
+def test_main_model_retries_transient(settings, monkeypatch):
+    from langchain_core.runnables import RunnableLambda
+
+    calls = {"n": 0}
+
+    def flaky(x):
+        calls["n"] += 1
+        if calls["n"] < 2:
+            raise RuntimeError("429")
+        return "ok"
+
+    monkeypatch.setattr("agenttg.models_registry._build_one", lambda spec, s: RunnableLambda(flaky))
+    model = build_main_model(settings)
+    assert model.invoke("x") == "ok"
+    assert calls["n"] == 2

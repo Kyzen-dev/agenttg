@@ -13,6 +13,7 @@ from agenttg.telegram.keyboards import (
     memory_keyboard,
     retry_keyboard,
     start_keyboard,
+    stop_keyboard,
 )
 
 logger = logging.getLogger(__name__)
@@ -42,33 +43,43 @@ def voice_mode_of(deps: Deps, user_id: int) -> str:
 
 
 async def on_text(deps: Deps, chat_id: int, user_id: int, text: str, bot) -> None:
-    deps.user_state.setdefault(chat_id, {})["last_text"] = text
-    streamer = ResponseStreamer(bot, chat_id)
-    await streamer.start()
-    config = {"configurable": {"thread_id": current_thread(deps, chat_id)}}
-    context = {"user_id": user_id}
-    final_text = ""
-    try:
-        async for token, _meta in deps.graph.astream(
-            {"messages": [("user", text)]}, config=config, context=context, stream_mode="messages"
-        ):
-            content = getattr(token, "content", "")
-            if isinstance(content, list):
-                content = "".join(b.get("text", "") for b in content if isinstance(b, dict))
-            if content:
-                final_text += content
-                await streamer.update(final_text)
-        if not final_text:
-            state = await deps.graph.aget_state(config)
-            final_text = state.values["messages"][-1].content
-        await streamer.finish(final_text)
-    except Exception:
-        logger.exception("agent invocation failed for chat %s", chat_id)
-        await bot.send_message(
-            chat_id,
-            "⚠️ سرویس موقتاً در دسترس نیست. لطفاً چند لحظه بعد دوباره امتحان کنید.",
-            reply_markup=retry_keyboard(),
-        )
+    async with deps.lock_for(chat_id):
+        state = deps.user_state.setdefault(chat_id, {})
+        state["stop"] = False
+        streamer = ResponseStreamer(bot, chat_id)
+        await streamer.start(reply_markup=stop_keyboard())
+        config = {"configurable": {"thread_id": current_thread(deps, chat_id)}}
+        context = {"user_id": user_id}
+        final_text = ""
+        try:
+            async for token, meta in deps.graph.astream(
+                {"messages": [("user", text)]}, config=config, context=context, stream_mode="messages"
+            ):
+                if state.get("stop"):
+                    await streamer.cancel()
+                    return
+                if meta.get("langgraph_node") != "model":
+                    continue  # خروجی middlewareها (مثل خلاصه‌سازی) به کاربر نمی‌رسد
+                content = getattr(token, "content", "")
+                if isinstance(content, list):
+                    content = "".join(b.get("text", "") for b in content if isinstance(b, dict))
+                if content:
+                    final_text += content
+                    await streamer.update(final_text)
+            if not final_text:
+                graph_state = await deps.graph.aget_state(config)
+                final_text = graph_state.values["messages"][-1].content
+            await streamer.finish(final_text)
+        except Exception:
+            logger.exception("agent invocation failed for chat %s", chat_id)
+            state["last_failed_text"] = text
+            await bot.send_message(
+                chat_id,
+                "⚠️ سرویس موقتاً در دسترس نیست. لطفاً چند لحظه بعد دوباره امتحان کنید.",
+                reply_markup=retry_keyboard(),
+            )
+        finally:
+            state.pop("stop", None)
 
 
 async def on_new(deps: Deps, chat_id: int) -> str:
@@ -80,12 +91,19 @@ async def on_memory_view(deps: Deps, user_id: int) -> tuple[str, InlineKeyboardM
     facts = await deps.memory.list_facts(user_id)
     if not facts:
         return "🧠 حافظه هنوز خالی است. در گفتگو بگو چیزهایی که دوست داری به‌خاطر بسپارم.", memory_keyboard([])
-    lines = "\n".join(f"• [{f.category}] {f.text}" for f in facts)
-    return f"🧠 حافظهٔ من دربارهٔ تو:\n{lines}", memory_keyboard(facts)
+    shown = facts[:20]
+    lines = "\n".join(f"• [{f.category}] {f.text[:120]}" for f in shown)
+    if len(facts) > 20:
+        lines += f"\n… و {_fa_num(len(facts) - 20)} مورد دیگر"
+    return f"🧠 حافظهٔ من دربارهٔ تو:\n{lines}", memory_keyboard(shown)
 
 
-async def on_forget(deps: Deps, text_prefix: str, user_id: int) -> str:
-    removed = await deps.memory.forget(user_id, text_prefix)
+def _fa_num(n: int) -> str:
+    return str(n).translate(str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹"))
+
+
+async def on_forget(deps: Deps, key: str, user_id: int) -> str:
+    removed = await deps.memory.forget_by_id(user_id, key)
     return "🗑 حذف شد." if removed else "چیزی با این مشخصات در حافظه نبود."
 
 

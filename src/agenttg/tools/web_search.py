@@ -23,30 +23,35 @@ def _format(items: list[dict]) -> str:
         url = item.get("url") or item.get("href", "")
         snippet = item.get("content") or item.get("body", "")
         blocks.append(f"{title}\n{url}\n{snippet}")
-    return "\n---\n".join(blocks) if blocks else "نتیجه‌ای یافت نشد."
+    return "\n---\n".join(blocks)[:4000] if blocks else "نتیجه‌ای یافت نشد."
 
 
 async def _tavily(query: str, max_results: int, api_key: str, client_factory) -> str:
     async with client_factory(timeout=15) as client:
-        resp = await client.post(
-            TAVILY_URL,
-            json={"api_key": api_key, "query": query, "max_results": max_results},
-        )
-        resp.raise_for_status()
-        return _format(resp.json().get("results", []))
+        for attempt in (1, 2):
+            resp = await client.post(
+                TAVILY_URL,
+                json={"api_key": api_key, "query": query, "max_results": max_results},
+            )
+            if resp.status_code == 429 and attempt == 1:
+                await asyncio.sleep(2)
+                continue
+            resp.raise_for_status()
+            return _format(resp.json().get("results", []))
 
 
-async def _ddg(query: str, max_results: int) -> str:
+async def _ddg(query: str, max_results: int, timeout: float = 15) -> str:
     def _run() -> str:
         return _format(DDGS().text(query, max_results=max_results))
 
-    return await asyncio.to_thread(_run)
+    return await asyncio.wait_for(asyncio.to_thread(_run), timeout=timeout)
 
 
 def web_search_tool(settings: ToolSettings, client_factory=httpx.AsyncClient) -> BaseTool:
     @tool
     async def web_search(query: str, max_results: int = 5) -> str:
         """جستجوی اینترنت برای اطلاعات به‌روز (خبر، قیمت، رویداد، منابع). خروجی شامل عنوان، لینک و خلاصهٔ هر نتیجه است."""
+        max_results = max(1, min(max_results, 10))
         api_key = settings.tavily_api_key
         if api_key:
             try:

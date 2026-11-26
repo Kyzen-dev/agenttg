@@ -24,6 +24,7 @@ class AuthMiddleware:
         user = update.effective_user
         if user is not None and is_allowed(self._settings, user.id):
             return
-        if update.message is not None:
+        is_group = update.effective_chat is not None and update.effective_chat.type != "private"
+        if update.message is not None and not is_group:
             await update.message.reply_text("⛔ دسترسی ندارید")
         raise ApplicationHandlerStop

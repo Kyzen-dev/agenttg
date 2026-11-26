@@ -92,7 +92,23 @@ async def _cmd_model(update, context):
 
 async def _on_text(update, context):
     deps = context.bot_data["deps"]
-    await h.on_text(deps, update.effective_chat.id, update.effective_user.id, update.message.text, context.bot)
+    message = update.message
+    text = message.text or ""
+    if update.effective_chat.type != "private":
+        bot_username = context.bot.username
+        mentioned = bool(bot_username) and f"@{bot_username}" in text
+        replied_to_bot = (
+            message.reply_to_message
+            and message.reply_to_message.from_user
+            and message.reply_to_message.from_user.id == context.bot.id
+        )
+        if not (mentioned or replied_to_bot):
+            return  # در گروه فقط منشن/ریپلای — الگوی Mira
+        if mentioned:
+            text = text.replace(f"@{bot_username}", "").strip()
+        sender = update.effective_user.full_name or update.effective_user.first_name
+        text = f"{sender}: {text}"
+    await h.on_text(deps, update.effective_chat.id, update.effective_user.id, text, context.bot)
 
 
 async def _on_callback(update, context):
@@ -129,9 +145,11 @@ async def _on_callback(update, context):
         text, markup = await h.on_memory_view(deps, uid)
         await query.edit_message_text(text, reply_markup=markup)
     elif data == "retry:last":
-        last = deps.user_state.get(chat_id, {}).get("last_text")
+        last = deps.user_state.get(chat_id, {}).get("last_failed_text")
         if last:
             await h.on_text(deps, chat_id, uid, last, context.bot)
+    elif data == "stop:gen":
+        deps.user_state.setdefault(chat_id, {})["stop"] = True
 
 
 async def _on_error(update, context):

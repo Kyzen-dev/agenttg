@@ -13,6 +13,7 @@ class MemoryFact:
     text: str
     category: str
     created_at: datetime
+    key: str = ""
 
 
 def _namespace(user_id: int) -> tuple[str, str]:
@@ -32,16 +33,18 @@ class MemoryStore:
         self._last_ts = now
         return now
 
-    async def remember(self, user_id: int, fact: str, category: str = "عمومی") -> None:
+    async def remember(self, user_id: int, fact: str, category: str = "عمومی") -> str:
+        key = uuid4().hex
         await self._store.aput(
             _namespace(user_id),
-            key=uuid4().hex,
+            key=key,
             value={
                 "text": fact,
                 "category": category,
                 "created_at": self._next_ts().isoformat(),
             },
         )
+        return key
 
     async def list_facts(self, user_id: int, limit: int = 50) -> list[MemoryFact]:
         items = await self._store.asearch(_namespace(user_id), limit=limit)
@@ -50,11 +53,16 @@ class MemoryStore:
                 text=item.value["text"],
                 category=item.value.get("category", "عمومی"),
                 created_at=datetime.fromisoformat(item.value["created_at"]),
+                key=item.key,
             )
             for item in items
         ]
         facts.sort(key=lambda f: f.created_at, reverse=True)
         return facts
+
+    async def forget_by_id(self, user_id: int, key: str) -> bool:
+        await self._store.adelete(_namespace(user_id), key=key)
+        return True
 
     async def forget(self, user_id: int, text_prefix: str) -> bool:
         items = await self._store.asearch(_namespace(user_id), limit=1000)
@@ -68,5 +76,13 @@ class MemoryStore:
         facts = await self.list_facts(user_id, limit=50)
         if not facts:
             return ""
-        lines = "\n".join(f"- [{f.category}] {f.text}" for f in facts)
-        return f"🧠 چیزهایی که دربارهٔ کاربر می‌دانی:\n{lines}"
+        lines = []
+        total = 0
+        for f in facts:
+            line = f"- [{f.category}] {f.text[:300]}"
+            if total + len(line) > 2000:
+                lines.append("- …")
+                break
+            lines.append(line)
+            total += len(line)
+        return "🧠 چیزهایی که دربارهٔ کاربر می‌دانی:\n" + "\n".join(lines)

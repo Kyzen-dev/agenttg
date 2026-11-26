@@ -21,7 +21,7 @@ def _build_one(spec: str, settings: Settings) -> BaseChatModel:
         return ChatOpenAI(
             model=spec.split(":", 1)[1],
             base_url=settings.models.base_url,
-            api_key=api_key,
+            api_key=api_key or "local-no-key",  # سرورهای لوکال بدون کلید
         )
     try:
         return init_chat_model(spec)
@@ -30,8 +30,8 @@ def _build_one(spec: str, settings: Settings) -> BaseChatModel:
 
 
 def build_main_model(settings: Settings) -> BaseChatModel:
-    main = _build_one(settings.models.main, settings)
-    fallbacks = [_build_one(f, settings) for f in settings.models.fallbacks]
+    main = _build_one(settings.models.main, settings).with_retry(stop_after_attempt=2)
+    fallbacks = [_build_one(f, settings).with_retry(stop_after_attempt=2) for f in settings.models.fallbacks]
     if fallbacks:
         return main.with_fallbacks(fallbacks)
     return main

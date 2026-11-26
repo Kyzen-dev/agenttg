@@ -1,6 +1,7 @@
 """LangGraph agent core: create_agent + memory injection + summarization."""
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from typing import Any, TypedDict
 
@@ -82,6 +83,13 @@ class Deps:
     store: BaseStore
     user_state: dict[int, dict[str, Any]] = field(default_factory=dict)
     resources: list[Any] = field(default_factory=list)  # context managerهای باز (برای بستن در shutdown)
+    chat_locks: dict[int, asyncio.Lock] = field(default_factory=dict)
+
+    def lock_for(self, chat_id: int) -> asyncio.Lock:
+        """سریال‌سازی فراخوانی‌های graph روی یک چت (checkpoint مشترک)."""
+        if chat_id not in self.chat_locks:
+            self.chat_locks[chat_id] = asyncio.Lock()
+        return self.chat_locks[chat_id]
 
 
 def thread_id_for(chat_id: int) -> str:

@@ -34,7 +34,20 @@ async def build_deps(settings: Settings) -> Deps:
     )
 
 
+def load_env_file(path: Path = Path(".env")) -> None:
+    """بارگذاری سادهٔ .env (بدون بازنویسی متغیرهای موجود)."""
+    if not path.exists():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
 async def _amain() -> None:
+    load_env_file()
     settings = load_settings(Path(os.environ.get("AGENTTG_CONFIG", "config.yaml")))
     deps = await build_deps(settings)
     app = build_application(settings, deps)

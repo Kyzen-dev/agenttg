@@ -14,3 +14,4 @@ Task 9: complete (..280ddb7, tests: tests/test_streaming.py → 5/5 pass)
 Task 10: complete (..7be18a3, tests: tests/test_telegram_auth.py → 3/3 pass); ruling: PTB has no middleware API → AuthMiddleware as TypeHandler group=-1 callable
 Task 11: complete (..f2111c8, tests: tests/test_telegram_handlers.py → 7/7, tests/test_telegram_app.py → 2/2, suite green); ruling: /new via thread_suffix in user_state (fresh thread, old threads kept)
 Task 11 fix: monotonic timestamps in MemoryStore (flaky ordering on Windows) — suite 46/46 twice
+Task 12: complete (..5cb0b51, tests: tests/test_e2e_core.py → 2/2, suite 48/48); ruling: sqlite CMs held in Deps.resources (GC closed connections); base-interpreter test runs bypass locked venv shim

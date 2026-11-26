@@ -33,7 +33,7 @@ class FakeGraph:
         if self._error:
             raise self._error
         for t in self._tokens:
-            yield SimpleNamespace(content=t), {}
+            yield SimpleNamespace(content=t), {"langgraph_node": "model"}
 
 
 def make_deps(settings, graph=None):
@@ -77,11 +77,11 @@ async def test_on_new_starts_fresh_thread(settings):
 
 async def test_memory_view_and_forget(settings):
     deps = make_deps(settings)
-    await deps.memory.remember(111, "من قهوه دوست دارم")
+    key = await deps.memory.remember(111, "من قهوه دوست دارم")
     text, markup = await h.on_memory_view(deps, 111)
     assert "من قهوه دوست دارم" in text
     assert isinstance(markup, InlineKeyboardMarkup)
-    result = await h.on_forget(deps, "من قهوه", 111)
+    result = await h.on_forget(deps, key, 111)
     assert "🗑" in result
     assert await deps.memory.list_facts(111) == []
 
@@ -115,3 +115,49 @@ def test_keyboards():
     assert any("✓" in lbl for lbl in labels)
     mk = memory_keyboard([])
     assert mk.inline_keyboard[-1][0].callback_data == "nav:start"
+
+
+async def test_stream_filters_middleware_tokens(settings):
+    class MixedGraph(FakeGraph):
+        async def astream(self, input, config=None, context=None, stream_mode=None):
+            yield SimpleNamespace(content="خلاصهٔ داخلی"), {"langgraph_node": "SummarizationMiddleware.before_model"}
+            yield SimpleNamespace(content="پاسخ واقعی"), {"langgraph_node": "model"}
+
+    bot = FakeBot()
+    deps = make_deps(settings, graph=MixedGraph())
+    await h.on_text(deps, 1, 111, "سلام", bot)
+    assert bot.edits[-1][0] == "پاسخ واقعی"
+
+
+async def test_stop_cancels_generation(settings):
+    deps = make_deps(settings)
+
+    class StopGraph(FakeGraph):
+        async def astream(self, input, config=None, context=None, stream_mode=None):
+            yield SimpleNamespace(content="شروع"), {"langgraph_node": "model"}
+            deps.user_state[1]["stop"] = True  # کاربر دکمهٔ توقف را زد
+            yield SimpleNamespace(content="ادامه"), {"langgraph_node": "model"}
+
+    bot = FakeBot()
+    deps.graph = StopGraph()
+    await h.on_text(deps, 1, 111, "سلام", bot)
+    assert "⛔" in bot.edits[-1][0]
+
+
+async def test_memory_view_caps(settings):
+    deps = make_deps(settings)
+    for i in range(25):
+        await deps.memory.remember(111, f"فکت شمارهٔ {i} با متن بلند " + "الف" * 200)
+    text, _ = await h.on_memory_view(deps, 111)
+    assert "مورد دیگر" in text
+    assert len(text) < 3500
+
+
+async def test_forget_callback_fits_telegram_limit(settings):
+    deps = make_deps(settings)
+    key = await deps.memory.remember(111, "یک فکت فارسی نسبتاً بلند برای تست اندازهٔ کال‌بک")
+    facts = await deps.memory.list_facts(111)
+    kb = memory_keyboard(facts)
+    cb = kb.inline_keyboard[0][0].callback_data
+    assert len(cb.encode()) <= 64
+    assert cb == f"forget:{key}"

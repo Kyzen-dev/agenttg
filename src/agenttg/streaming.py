@@ -12,20 +12,47 @@ logger = logging.getLogger(__name__)
 CHUNK_LIMIT = 3900
 
 
+def _utf16_len(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
 def _chunk_text(text: str, limit: int = CHUNK_LIMIT) -> list[str]:
+    """شکستن متن بر اساس طول UTF-16 (معیار واقعی تلگرام، نه code point)."""
     chunks = []
-    while text:
-        if len(text) <= limit:
-            chunks.append(text)
-            break
-        cut = text.rfind("\n", 0, limit)
-        if cut <= 0:
-            chunks.append(text[:limit])
-            text = text[limit:]
-        else:
-            chunks.append(text[:cut])
-            text = text[cut:].lstrip("\n")
+    start = 0
+    units = 0
+    last_nl = -1
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        u = 2 if ord(ch) > 0xFFFF else 1
+        if units + u > limit:
+            cut = last_nl if last_nl > start else i
+            chunks.append(text[start:cut])
+            start = cut
+            while start < len(text) and text[start] == "\n":
+                start += 1
+            i = start
+            units = 0
+            last_nl = -1
+            continue
+        units += u
+        if ch == "\n":
+            last_nl = i
+        i += 1
+    if start < len(text):
+        chunks.append(text[start:])
     return chunks
+
+
+async def _retrying(coro_factory):
+    for attempt in (1, 2):
+        try:
+            return await coro_factory()
+        except RetryAfter as exc:
+            if attempt == 2:
+                raise
+            await asyncio.sleep(exc.retry_after)
 
 
 class ResponseStreamer:
@@ -37,9 +64,9 @@ class ResponseStreamer:
         self._msg = None
         self._last_edit = 0.0
 
-    async def start(self):
+    async def start(self, reply_markup=None):
         self._msg = await self._bot.send_message(
-            self._chat_id, "⏳ در حال فکر کردن…", reply_to_message_id=self._reply_to
+            self._chat_id, "⏳ در حال فکر کردن…", reply_to_message_id=self._reply_to, reply_markup=reply_markup
         )
         self._last_edit = time.monotonic()
         return self._msg
@@ -68,16 +95,11 @@ class ResponseStreamer:
             is_last = i == len(chunks) - 1
             markup = reply_markup if is_last else None
             if i == 0 and self._msg is not None:
-                for attempt in (1, 2):
-                    try:
-                        messages.append(await self._edit(chunk, markup))
-                        break
-                    except RetryAfter as exc:
-                        if attempt == 2:
-                            raise
-                        await asyncio.sleep(exc.retry_after)
+                messages.append(await _retrying(lambda c=chunk, m=markup: self._edit(c, m)))
             else:
-                messages.append(await self._bot.send_message(self._chat_id, chunk, reply_markup=markup))
+                messages.append(
+                    await _retrying(lambda c=chunk, m=markup: self._bot.send_message(self._chat_id, c, reply_markup=m))
+                )
         return messages
 
     async def cancel(self) -> None:

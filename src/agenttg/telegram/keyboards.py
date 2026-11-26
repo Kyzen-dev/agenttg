@@ -45,7 +45,7 @@ def settings_keyboard(voice_mode: str, is_admin: bool = False) -> InlineKeyboard
 
 def memory_keyboard(facts: list[MemoryFact]) -> InlineKeyboardMarkup:
     rows = [
-        [InlineKeyboardButton(f"🗑 {f.text[:25]}", callback_data=f"forget:{f.text[:30]}")]
+        [InlineKeyboardButton(f"🗑 {f.text[:25]}", callback_data=f"forget:{f.key}")]
         for f in facts[:10]
     ]
     rows.append(back_row())
@@ -54,3 +54,7 @@ def memory_keyboard(facts: list[MemoryFact]) -> InlineKeyboardMarkup:
 
 def retry_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([[InlineKeyboardButton("🔁 تلاش مجدد", callback_data="retry:last")]])
+
+
+def stop_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([[InlineKeyboardButton("⛔ توقف", callback_data="stop:gen")]])
