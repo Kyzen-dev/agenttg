@@ -1,0 +1,87 @@
+"""LangGraph agent core: create_agent + memory injection + summarization."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, TypedDict
+
+from langchain.agents import create_agent
+from langchain.agents.middleware import AgentMiddleware, SummarizationMiddleware
+from langchain_core.messages import SystemMessage
+from langgraph.store.base import BaseStore
+
+from agenttg.config import Settings
+from agenttg.memory import MemoryStore
+from agenttg.models_registry import build_main_model, build_utility_model
+from agenttg.prompts import build_system_prompt
+from agenttg.tools import build_core_tools
+from agenttg.tools.datetime_tool import current_datetime_tool
+
+
+class AgentContext(TypedDict):
+    user_id: int
+
+
+def now_text() -> str:
+    return current_datetime_tool().invoke({})
+
+
+class MemoryInjectionMiddleware(AgentMiddleware):
+    """بازنویسی system prompt در هر فراخوانی مدل: پرسونا + حافظهٔ کاربر + زمان جاری."""
+
+    def __init__(self, memory: MemoryStore, persona) -> None:
+        super().__init__()
+        self._memory = memory
+        self._persona = persona
+
+    async def awrap_model_call(self, request, handler):
+        user_id = request.runtime.context.get("user_id", 0) if request.runtime else 0
+        memories = await self._memory.injection_text(user_id)
+        request = request.override(
+            system_message=SystemMessage(content=build_system_prompt(self._persona, memories, now_text()))
+        )
+        return await handler(request)
+
+
+async def build_graph(
+    settings: Settings,
+    checkpointer,
+    store: BaseStore,
+    *,
+    model=None,
+    utility_model=None,
+    summarize_messages: int = 30,
+    keep_messages: int = 10,
+):
+    model = model or build_main_model(settings)
+    utility = utility_model or build_utility_model(settings)
+    memory = MemoryStore(store)
+    middleware = [
+        SummarizationMiddleware(
+            model=utility,
+            trigger=("messages", summarize_messages),
+            keep=("messages", keep_messages),
+        ),
+        MemoryInjectionMiddleware(memory, settings.persona),
+    ]
+    return create_agent(
+        model=model,
+        tools=build_core_tools(settings),
+        middleware=middleware,
+        checkpointer=checkpointer,
+        store=store,
+        context_schema=AgentContext,
+    )
+
+
+@dataclass
+class Deps:
+    settings: Settings
+    graph: Any
+    memory: MemoryStore
+    checkpointer: Any
+    store: BaseStore
+    user_state: dict[int, dict[str, Any]] = field(default_factory=dict)
+
+
+def thread_id_for(chat_id: int) -> str:
+    return f"chat-{chat_id}"

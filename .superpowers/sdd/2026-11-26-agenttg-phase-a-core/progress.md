@@ -7,3 +7,4 @@ Task 3: complete (..c166fcd, tests: tests/test_memory.py → 5/5 pass); ruling: 
 Task 4: complete (..cdd76ca, tests: tests/test_prompts.py → 2/2 pass)
 Task 5: complete (..9d8bc1f, tests: tests/test_tools_datetime.py → 1/1 pass; ruling: اعداد فارسی در خروجی ابزار طبق spec)
 Task 6: complete (..02878d1, tests: tests/test_tools_web_search.py → 4/4 pass)
+Task 7: complete (..7e558f7, tests: tests/test_tools_fetch_url.py → 3/3 pass)

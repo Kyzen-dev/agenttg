@@ -1,6 +1,4 @@
 import httpx
-import pytest
-import respx
 
 from agenttg.config import ToolSettings
 from agenttg.tools.web_search import web_search_tool
