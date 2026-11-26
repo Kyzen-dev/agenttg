@@ -1,6 +1,6 @@
 # طراحی AgentTg — دستیار هوشمند پیشرفته تلگرام
 
-**تاریخ:** ۲۰۲۶-۱۱-۲۶ · **نسخه:** 1.0 · **وضعیت:** تأییدشده توسط مالک پروژه
+**تاریخ:** ۲۰۲۶-۱۱-۲۶ · **نسخه:** 1.1 (ارتقای MCP/telegram-actions + لایهٔ UI/UX و Mini App) · **وضعیت:** در بازبینی مالک
 
 ---
 
@@ -106,11 +106,39 @@ Telegram Cloud
 ### Tier 3 — داینامیک از طریق MCP (`langchain.mcp` / MCPAdapter)
 - سرورها از `config.yaml` (ساختار `mcpServers` استاندارد) — افزودن سرور = بدون تغییر کد.
 - ترنسپورت: stdio و streamable HTTP. نام ابزارها با پیشوند سرور (`server__tool`).
-- **⭐ سرور first-party `telegram-actions` (FastMCP):**
-  - خواندنی: `get_chat_info`، `search_chat_history` (پایهٔ خلاصه‌سازی چت و درک گروه — الگوی Mira)
-  - نوشتنی: `send_message`، `edit_message`، `delete_message`، `pin`، `forward`، `react`، `send_file/photo/voice`، `create_poll`
-  - امنیت: اکشن‌های حساس (حذف، ارسال به کانال/گروه‌های دیگر) به‌طور پیش‌فرض نیازمند **تأیید inline ✅/❌** از مالک؛ allowlist در config
-  - deployment جدا (stdio در ویندوز dev؛ streamable HTTP در Docker)
+- **Presets آمادهٔ پیکربندی (پوشهٔ `presets/*.yaml`):** دستورالعمل‌های تست‌شدهٔ اتصال به سرورهای MCP شناخته‌شده + یادداشت امنیتی و فهرست ابزارهای هرکدام؛ فعال‌سازی همیشه opt-in و پیش‌فرض خاموش:
+  - `preset-filesystem` — رسمی (server-filesystem)، محدود به یک دایرکتوری workspace مشخص
+  - `preset-fetch` — خواندن صفحات وب از طریق MCP
+  - `preset-github` — رسمی (GitHub MCP): خواندن issue/PR/repo (حالت read-only پیش‌فرض)
+  - `preset-sqlite` — رسمی: کوئری‌خوانی دیتابیس
+  - `preset-web-search` — سرور جستجوی جایگزین (Brave/DDG)
+  - `preset-youtube-transcript` — زیرنویس ویدیو
+  - `preset-notion` / `preset-gdrive` — جامعه‌ای؛ فقط با توکن اختصاصی مشتری
+- **حاکمیت ابزارها:** سقف تعداد tool per سرور، timeout و سقف نتیجه برای همهٔ فراخوانی‌های MCP، جداسازی خطا (کرش یک سرور، بقیه را نمی‌برد)، و صفحهٔ مستندات در README با جدول «سرور ← ابزارها ← ریسک».
+
+**⭐ سرور first-party `telegram-actions` (FastMCP) — پلتفرم اکشن تلگرام:**
+
+ابزارها در ۵ دامنه:
+
+| دامنه | ابزارها |
+|---|---|
+| **پیام‌رسانی** | `send_message`، `send_with_buttons` (inline keyboard JSON)، `reply`، `edit_message`، `delete_messages` (batch)، `forward_messages`، `copy_message`، `send_file/photo/video/voice/audio`، `send_album`، `react` (ری‌اکشن)، `send_poll`، `send_location`، `send_contact` |
+| **خواندن و تحلیل** | `search_chat_history` (کوئری + بازهٔ تاریخ + نام فرستنده)، `get_message`، `get_recent_media`، `chat_stats` (آمار ۲۴ ساعت — پایهٔ «امروز گروه چه خبر؟»)، `get_chat_info`، `get_chat_members` |
+| **مدیریت چت (ادمین)** | `pin/unpin`، `set_chat_title/description/photo`، `create/revoke_invite_link`، `ban/unban/mute_member`، `set_chat_permissions` |
+| **پروفایل بات** | `get_me`، `set_bot_commands`، `set_my_description`، `set_profile_photo` |
+| **رسانه و فرمت** | ارسال با HTML entities، شکستن خودکار پیام >۴۰۹۶ کاراکتر، آلبوم، caption |
+
+**مدل امنیتی سه‌سطحی (حرفه‌ای، الگوی Mira):**
+1. `read` — آزاد (ابزارهای خواندنی)
+2. `write_chat` — نویسندگی در چت جاری کاربر؛ قابل config (پیش‌فرض آزاد با rate-limit)
+3. `sensitive` — حذف، پیام به چت دیگر، عملیات ادمین → **اجباری: تأیید inline ✅/❌ از مالک + ثبت در audit log**
+
+**مهندسی:**
+- **Audit log** در دیتابیس: (چه کسی، چه اکشنی، چه زمانی، روی چه چیزی، نتیجه، تأییدکننده) — نمایش با `/audit`
+- **`dry_run` mode:** اجرای آزمایشی هر اکشن بدون اثر واقعی (برای تست و دمو)
+- Rate-limit per tool-call، chunking برای batchها، نگاشت خطاهای تلگرام (429/403/400) به خطای ساخت‌یافته
+- Idempotency: هر اکشن با کلید یکتا — ارسال دوباره = خطای تکرار، نه دوباره‌کاری
+- deployment جدا: stdio در ویندوز dev؛ streamable HTTP در Docker Compose
 
 ## ۷. خط لولهٔ صوتی
 
@@ -131,19 +159,48 @@ Telegram Cloud
 - وزن‌های Cilla: CC BY-NC 4.0 — شخصی مجاز؛ تجاری نیازمند مجوز از oncillaai.com یا تعویض provider صوتی از طریق config (معماری هر دو را باز نگه می‌دارد)
 - پارامترهای `models/*/config.yaml` در Cilla (سه فلگ متنی) هرگز true نشوند
 
-## ۸. لایهٔ تلگرام و UX
+## ۸. لایهٔ تلگرام و UI/UX (تحقیق‌محور)
 
-- تک‌چت و گروه: فعال‌سازی در گروه با @mention یا ریپلای؛ `thread_id = chat_id` گروه؛ نام فرستنده در context
-- دستورها: `/new` `/memory` `/voice` `/model` `/settings` `/status` `/help`
-- streaming پاسخ با ویرایش تدریجی + throttle
-- تأیید اکشن حساس: پیام ✅/❌ با انقضا؛ فقط مالک instance
-- احراز هویت: allowlist کاربران در config؛ غریبه‌ها بی‌پاسخ
-- `concurrent_updates=True` — پردازش هم‌زمان کاربران بلاک نمی‌شود
+**منابع این طراحی:** راهنمای رسمی بات‌های تلگرام (core.telegram.org/bots/guidelines و /features)، الگوهای GramIO UX، و مستندات رسمی Mini App — به‌علاوهٔ قابلیت جدید **Streaming Replies** (پیش‌نویس زندهٔ پاسخ) در Bot API.
+
+### ۸.۱. اصول UX (قواعد سخت‌گیرانه)
+
+1. **Button-first:** کاربر تلگرام دکمه می‌زند، تایپ نمی‌کند. `/start` = hero کوتاه + ۴ tile شیشه‌ای (💬 گفتگو، ⚙️ تنظیمات، 🧠 حافظه، ❓ کمک) — هرگز دیوارِ متنِ «راهنما را بخوانید». دستورها فقط shortcut کاوش‌اند: ثبت با `setMyCommands`، حداکثر ۵ مورد، scope-based (دستورهای مالک فقط برای مالک نمایش داده می‌شود)، فارسی‌سازی کامل
+2. **Edit-in-place:** ناوبری همیشه یک پیام زنده را بازنویسی می‌کند (`editMessageText`) — پیام جدید فقط برای رویدادها و نتایج. چت تمیز می‌ماند؛ حس «اپ» نه «چت‌بات»
+3. **منوهای تودرتو:** حداکثر ۳ سطح، ۴–۶ دکمه در هر لایه، breadcrumb در متن (`⚙️ تنظیمات · خانه › صدا`)، دکمهٔ ◀ Back در همهٔ صفحه‌ها + 🏠 Home از سطح دوم به بعد — **هیچ dead-endی وجود ندارد**
+4. **Feedback فوری:** `answerCallbackQuery` روی هر callback (سه حالت: بی‌صدا برای ناوبری، toast برای تأیید کوتاه، alert فقط برای خطا)؛ هر اکشن >۳۰۰ms بلافاصله placeholder («⏳ در حال جستجو…») می‌گیرد و با throttle ~۲ ثانیه‌ای progress می‌خورد
+5. **Streaming بومی:** در نسخه‌های Bot API جدید از `sendMessageDraft` (پیش‌نویس زنده + دکمهٔ Stop) استفاده می‌شود؛ fallback خودکار به edit-in-place با throttle 2s در APIهای قدیمی‌تر — agent را می‌توان **در حین تولید متوقف کرد** (لغو graph.invoke از طریق دکمهٔ Stop)
+6. **فارسی اول:** RTL کامل، لهجهٔ رسمی-صمیمی، اعداد فارسی در UI، هدینگ‌ها با فونت وزیرمتن (در Mini App)، پیام‌های خطا انسانی («سرویس صوتی مشغول است — چند لحظه بعد دوباره امتحان کنید» + دکمهٔ 🔁 تلاش مجدد) — **هیچ stack traceی به کاربر نمی‌رسد**
+7. **قالب پاسخ:** HTML entities؛ تیتر بولد، لیست، blockquote برای منابع با لینک؛ شکستن خودکار >۴۰۹۶ کاراکتر با ادامهٔ طبیعی
+
+### ۸.۲. جریان‌های کلیدی
+
+- **Onboarding (`/start`):** hero یک‌خطی + «سلام 👋 من دستیار هوشمند توییست» + ۴ tile + hint کوتاه دربارهٔ ویس — بدون آموزش طولانی
+- **تنظیمات (چت):** منوی inline با toggle فوری (فقط سوییچ، بدون پیام جدید): حالت صوتی، مدل صدا، مدل LLM (مالک)، زبان پاسخ — با نمایش مقدار فعلی روی خود دکمه (✓)
+- **گروه:** فعال‌سازی با @mention یا ریپلای؛ پاسخ‌های گروهی کوتاه‌تر؛ نام فرستنده در context؛ حالت «خلاصه‌سازی چت» با دامنهٔ زمانی
+- **ویس:** نشانگر record_voice حین سنتز؛ پیشرفت جمله‌به‌جمله با throttle؛ دکمهٔ ⛔ لغو؛ caption پیام صوتی = خلاصهٔ متن
+
+### ۸.۳. ⭐ Mini App — پنل تنظیمات و داشبورد (جدید در v1)
+
+یک Mini App سبک (React + Vite + `@vkruglikov/react-telegram-web-app`) که از دکمهٔ menu بات باز می‌شود — بخش بصری اصلی نمونه‌کار:
+
+**سه صفحه:**
+1. **⚙️ تنظیمات:** مدل LLM، حالت صوتی و صدای TTS، پرسونا (نام و لحن دستیار)، زبان — با MainButton بومی تلگرام برای ذخیره
+2. **🧠 حافظه:** لیست factهای کاربر به‌صورت کارت (section-bg با radius 14px، هدر uppercase) + جستجو + حذف با رنگ destructive بومی
+3. **📊 داشبورد (مالک):** وضعیت سرویس‌ها (agent / Cilla / MCP servers)، مصرف توکن و هزینهٔ تخمینی هر مدل در ۷ روز، تعداد مکالمه‌ها، audit log آخرین اکشن‌های حساس
+
+**استانداردهای رعایت‌شده (از مستندات رسمی):**
+- اعتبارسنجی `initData` با HMAC-SHA256 (کلید = HMAC توکن بات با رشتهٔ `WebAppData`) + بررسی تازگی `auth_date` — هرگز `initDataUnsafe` معتبر فرض نمی‌شود
+- رنگ‌ها فقط از `themeParams` (CSS variables مثل `--tg-theme-bg-color`) — هرگز هاردکد نه؛ حالت روشن/تاریخ خودکار
+- `ready()`/`expand()` در اولین رندر، BackButton بومی، safe-area، انیمیشن 60fps، موبایل-اول
+- Backend: endpointهای REST کوچک روی همان پروسهٔ agent (`/api/webapp/*`) با احراز از initData
+
+**سروینگ:** prod از طریق HTTPS (Caddy در Docker Compose، دامنهٔ مشتری)؛ dev با tunnel محلی (config اختیاری) — بدون آن Mini App در dev فقط لوکال تست می‌شود (ثبت‌شده به‌عنوان محدودیت شناخته‌شده)
 
 ## ۹. پیکربندی و داده
 
 - `pydantic-settings` + `config.yaml` یک‌فایلی per-instance (توکن‌ها فقط env) — این فایل «استقرار اختصاصی مشتری» است
-- ساختار config: bot (token_env, admins, allowlist, polling/webhook) · models (main, utility, fallbacks, api_keys_env) · voice (cilla_base_url, mode, model, voice) · tools (tavily_key_env, image_enabled) · mcp_servers (dict استاندارد)
+- ساختار config: bot (token_env, admins, allowlist, polling/webhook) · models (main, utility, fallbacks, api_keys_env) · voice (cilla_base_url, mode, model, voice) · tools (tavily_key_env, image_enabled) · mcp_servers (dict استاندارد + فعال‌سازی از presets) · telegram_actions (سطوح امنیتی، allowlist، rate-limit) · webapp (domain, dev_tunnel)
 - SQLite فایل در dev؛ Postgres در prod؛ مهاجرت با سوییچ config
 - secrets هرگز در git؛ `.env.example` مستند
 
@@ -165,18 +222,19 @@ Telegram Cloud
 ## ۱۲. استقرار
 
 - **dev ویندوز:** `run.bat` + uv، سرویس Cilla جدا (run.bat موجود)، polling
-- **prod لینوکس:** Docker Compose — سرویس‌ها: agent، telegram-actions، postgres، cilla؛ ffmpeg داخل ایمیج agent
-- پکیج‌بندی نمونه‌کار: README دوزبانه + معماری + دموی GIF
+- **prod لینوکس:** Docker Compose — سرویس‌ها: agent، telegram-actions، postgres، cilla، **caddy** (HTTPS برای Mini App و webhook اختیاری)؛ ffmpeg داخل ایمیج agent
+- پکیج‌بندی نمونه‌کار: README دوزبانه + معماری + **دموی GIF از streaming و Mini App**
 
 ## ۱۳. معیارهای موفقیت v1
 
-1. مکالمهٔ چندنوبتهٔ فارسی با streaming و حافظهٔ کوتاه/بلندمدت پایدار پس از restart
+1. مکالمهٔ چندنوبتهٔ فارسی با streaming قابل‌مشاهده (پیش‌نویس زنده یا edit-in-place) و حافظهٔ کوتاه/بلندمدت پایدار پس از restart
 2. سؤال تحقیقی → جستجو → پاسخ با منبع، زیر ~۳۰ ثانیه
 3. ویس ۳۰ثانیه‌ای → رونویسی نمایش‌داده‌شده → پاسخ؛ با RTF موتور STT منتخب ≤ ~1.5x
 4. حالت صوتی: پاسخ کوتاه صوتی فارسی قابل‌فهم (CER سنتز ≤ خط پایهٔ فعلی Lite)
-5. `pin` یک پیام گروه از طریق گفتگوی طبیعی با تأیید inline — end-to-end
-6. افزودن یک سرور MCP خارجی فقط با ویرایش config — بدون تغییر کد
-7. ruff + pytest سبز در CI (ویندوز/لینوکس)
+5. `pin` یک پیام گروه از طریق گفتگوی طبیعی → تأیید inline ✅/❌ → اجرا → ثبت در audit log (قابل مشاهده با `/audit`)
+6. افزودن یک سرور MCP خارجی از presets فقط با ویرایش config — بدون تغییر کد
+7. UX: هیچ dead-end در منوها، feedback هر دکمه <۳۰۰ms، Mini App با سه صفحهٔ تنظیمات/حافظه/داشبورد که تم تلگرام را دنبال می‌کند
+8. ruff + pytest سبز در CI (ویندوز/لینوکس)
 
 ## ۱۴. Roadmap پس از v1
 
@@ -195,3 +253,5 @@ Telegram Cloud
 - **بنچمارک‌های STT فارسی:** PSRB (arXiv 2505.21230) — faster-whisper بهترین متن‌باز (CER 13.7%)؛ WERهای Common Voice خوش‌بینانه‌اند. faster-whisper turbo: WER فارسی ~23% روی FLEURS، 1.4x realtime روی 4C/8T CPU؛ GPU انویدیا 10–20x
 - **Mira (mira.tg):** مرجع رفتاری — حافظه، گروه، ویس، 1000+ integration، تأیید اکشن حساس، skills
 - **MCP در LangChain 1.x:** `langchain[mcp]>=1.4` با `MCPAdapter` (stdio/HTTP)؛ جایگزین رسمی langchain-mcp-adapters
+- **UX تلگرام (رسمی):** راهنمای بات‌ها — inline برای منو/تنظیمات (بدون رد در تاریخچه)، دستورهای سراسری /start /help /settings، منوی دکمه؛ Streaming Replies جدید (`sendMessageDraft` + Stop) برای پیش‌نویس زنده؛ الگوهای GramIO — button-first، edit-in-place، breadcrumb/Back/Home، answerCallbackQuery سه‌حالته، progress با throttle ~۲s، حداکثر ۳ سطح منو
+- **Mini App (رسمی):** اعتبارسنجی initData با HMAC-SHA256(کلید = HMAC توکن با `WebAppData`)، themeParams/CSS variables به‌جای رنگ هاردکد، MainButton/BackButton/SettingsButton بومی، ready()/expand()، موبایل-اول و 60fps، کارت‌ها با section-bg و radius 14px
