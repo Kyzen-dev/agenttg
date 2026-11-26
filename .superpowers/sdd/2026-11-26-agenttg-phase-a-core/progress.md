@@ -20,3 +20,4 @@ Final: minor (deferred): nav:model back button + HTML entity formatting of model
 Final: Declined-to-judge rulings: live telegram/provider behaviors untestable offline — accepted, manual smoke test needed with real token
 Phase B tasks B1-B3: complete (..2376b28, suite 80/80, ruff green)
 Phase C: complete (..d09cf48, suite 94/94, ruff green); rulings: approvals cross-process via SQLite; journal instead of Bot API history; fastmcp-slim[client]+pywin32 needed; uv run (not base python) for .pth packages
+Phase D: complete (..7326700, suite 102/102, ruff green)

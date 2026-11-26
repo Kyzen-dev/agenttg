@@ -52,3 +52,6 @@ target-version = "py311"
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
 ignore = ["E501"]  # رشته‌های فارسی UI/prompt ذاتاً بلندند
+
+[tool.ruff.lint.per-file-ignores]
+"src/agenttg/webapp/api.py" = ["B008"]  # Depends() الگوی استاندارد FastAPI است
