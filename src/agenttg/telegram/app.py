@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import logging
 
-from telegram import BotCommand, BotCommandScopeChat, Update
+from telegram import BotCommand, BotCommandScopeChat, InlineKeyboardMarkup, Update
+from telegram.error import BadRequest
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -38,6 +39,10 @@ def commands_for(is_admin: bool) -> list[tuple[str, str]]:
     return BASE_COMMANDS + (ADMIN_EXTRA if is_admin else [])
 
 
+def _start_kb(deps) -> InlineKeyboardMarkup:
+    return start_keyboard(deps.settings.webapp.public_url if deps.settings.webapp.enabled else None)
+
+
 async def _post_init(app: Application) -> None:
     settings = app.bot_data["settings"]
     journal = MessageJournal(actions_db_path(settings))
@@ -61,7 +66,8 @@ async def _post_init(app: Application) -> None:
 
 
 async def _cmd_start(update, context):
-    await update.message.reply_text(h.START_TEXT, reply_markup=start_keyboard())
+    deps = context.bot_data["deps"]
+    await update.message.reply_text(h.START_TEXT, reply_markup=_start_kb(deps))
 
 
 async def _cmd_new(update, context):
@@ -86,7 +92,8 @@ async def _cmd_settings(update, context):
 
 
 async def _cmd_help(update, context):
-    await update.message.reply_text(h.HELP_TEXT, reply_markup=start_keyboard())
+    deps = context.bot_data["deps"]
+    await update.message.reply_text(h.HELP_TEXT, reply_markup=_start_kb(deps))
 
 
 async def _cmd_status(update, context):
@@ -182,6 +189,15 @@ async def _on_text(update, context):
     await h.on_text(deps, update.effective_chat.id, update.effective_user.id, text, context.bot)
 
 
+async def _safe_edit(query, text: str, reply_markup=None) -> None:
+    """ویرایش امن منوها؛ ویرایش بدون تغییر در تلگرام خطا نیست، no-op است."""
+    try:
+        await query.edit_message_text(text, reply_markup=reply_markup)
+    except BadRequest as exc:
+        if "Message is not modified" not in str(exc):
+            raise
+
+
 async def _on_callback(update, context):
     query = update.callback_query
     await query.answer()
@@ -191,30 +207,30 @@ async def _on_callback(update, context):
     data = query.data or ""
 
     if data == "nav:start" or data == "noop:chat":
-        await query.edit_message_text(h.START_TEXT, reply_markup=start_keyboard())
+        await _safe_edit(query, h.START_TEXT, reply_markup=_start_kb(deps))
     elif data == "nav:settings":
-        await query.edit_message_text(
+        await _safe_edit(query, 
             h.settings_text(),
             reply_markup=settings_keyboard(h.voice_mode_of(deps, uid), is_admin(deps.settings, uid)),
         )
     elif data == "nav:memory":
         text, markup = await h.on_memory_view(deps, uid)
-        await query.edit_message_text(text, reply_markup=markup)
+        await _safe_edit(query, text, reply_markup=markup)
     elif data == "nav:help":
-        await query.edit_message_text(h.HELP_TEXT, reply_markup=start_keyboard())
+        await _safe_edit(query, h.HELP_TEXT, reply_markup=_start_kb(deps))
     elif data == "nav:model":
-        await query.edit_message_text("برای تغییر مدل بفرست: /model provider:model")
+        await _safe_edit(query, "برای تغییر مدل بفرست: /model provider:model")
     elif data.startswith("set_voice:"):
         mode = data.split(":", 1)[1]
         await h.on_settings_toggle(deps, mode, uid)
-        await query.edit_message_text(
+        await _safe_edit(query, 
             h.settings_text(),
             reply_markup=settings_keyboard(h.voice_mode_of(deps, uid), is_admin(deps.settings, uid)),
         )
     elif data.startswith("forget:"):
         await h.on_forget(deps, data.split(":", 1)[1], uid)
         text, markup = await h.on_memory_view(deps, uid)
-        await query.edit_message_text(text, reply_markup=markup)
+        await _safe_edit(query, text, reply_markup=markup)
     elif data == "retry:last":
         last = deps.user_state.get(chat_id, {}).get("last_failed_text")
         if last:
@@ -229,7 +245,7 @@ async def _on_callback(update, context):
         approved = data.startswith("approve:")
         ok = await approvals.resolve(int(data.split(":", 1)[1]), approved, uid)
         suffix = "✅ تأیید و اجرا شد" if ok and approved else "❌ رد شد" if ok else "⏱ منقضی یا نامعتبر"
-        await query.edit_message_text(f"{query.message.text}\n\n{suffix}")
+        await _safe_edit(query, f"{query.message.text}\n\n{suffix}")
     elif data == "stop:gen":
         deps.user_state.setdefault(chat_id, {})["stop"] = True
 

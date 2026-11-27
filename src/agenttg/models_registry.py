@@ -22,16 +22,17 @@ def _build_one(spec: str, settings: Settings) -> BaseChatModel:
             model=spec.split(":", 1)[1],
             base_url=settings.models.base_url,
             api_key=api_key or "local-no-key",  # سرورهای لوکال بدون کلید
+            max_retries=2,
         )
     try:
-        return init_chat_model(spec)
+        return init_chat_model(spec, max_retries=2)
     except Exception as exc:
         raise ConfigError(f"مدل ناشناخته یا نامعتبر: {spec} ({exc})") from exc
 
 
 def build_main_model(settings: Settings) -> BaseChatModel:
-    main = _build_one(settings.models.main, settings).with_retry(stop_after_attempt=2)
-    fallbacks = [_build_one(f, settings).with_retry(stop_after_attempt=2) for f in settings.models.fallbacks]
+    main = _build_one(settings.models.main, settings)
+    fallbacks = [_build_one(f, settings) for f in settings.models.fallbacks]
     if fallbacks:
         return main.with_fallbacks(fallbacks)
     return main

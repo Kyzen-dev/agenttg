@@ -45,6 +45,7 @@ class BotSettings(BaseModel):
     token: str
     admin_ids: list[int] = Field(default_factory=list)
     allowed_user_ids: list[int] = Field(default_factory=list)
+    public: bool = False
     polling: bool = True
 
 
@@ -94,6 +95,18 @@ class Settings(BaseModel):
     tools: ToolSettings = ToolSettings()
     webapp: WebappSettings = WebappSettings()
     mcp_servers: dict[str, Any] = Field(default_factory=dict)
+
+
+def load_env_file(path: Path = Path(".env")) -> None:
+    """بارگذاری سادهٔ .env (بدون بازنویسی متغیرهای موجود؛ مقاوم به BOM)."""
+    if not path.exists():
+        return
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
 
 
 def load_settings(config_path: Path) -> Settings:

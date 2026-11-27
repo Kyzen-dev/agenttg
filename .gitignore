@@ -5,6 +5,7 @@ __pycache__/
 *.db-shm
 *.db-wal
 .env
+config.yaml
 data/
 dist/
 *.egg-info/

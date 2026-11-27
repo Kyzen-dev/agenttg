@@ -33,6 +33,15 @@ def test_is_allowed_and_admin(settings):
     assert is_admin(settings, 222) is False
 
 
+def test_public_bot_allows_everyone_but_admin_stays_scoped(settings):
+    settings.bot.public = True
+    settings.bot.admin_ids = [766810509]
+    settings.bot.allowed_user_ids = []
+    assert is_allowed(settings, 999999) is True
+    assert is_admin(settings, 999999) is False
+    assert is_admin(settings, 766810509) is True
+
+
 async def test_middleware_blocks_stranger(settings):
     mw = AuthMiddleware(settings)
     update = FakeUpdate(333)

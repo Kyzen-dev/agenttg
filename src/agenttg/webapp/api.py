@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.staticfiles import StaticFiles
 
 from agenttg.agent import Deps
@@ -11,7 +11,8 @@ from agenttg.telegram.auth import is_admin
 from agenttg.telegram.handlers import on_settings_toggle, voice_mode_of
 from agenttg.telegram_actions.audit import AuditLog
 from agenttg.telegram_actions.server import actions_db_path
-from agenttg.voice.cilla import CillaVoiceClient
+from agenttg.voice.cilla import CillaVoiceClient, VoiceUnavailableError
+from agenttg.voice.spoken import prepare_spoken_text
 from agenttg.webapp.security import InitDataError, validate_init_data
 
 
@@ -25,6 +26,30 @@ def create_webapp(deps: Deps) -> FastAPI:
             )
         except InitDataError as exc:
             raise HTTPException(status_code=401, detail=str(exc)) from exc
+
+    @app.get("/api/webapp/home")
+    async def home(user: dict = Depends(current_user)):
+        uid = user["id"]
+        admin = is_admin(deps.settings, uid)
+        try:
+            voice_status = await CillaVoiceClient(deps.settings.voice.cilla_base_url).status()
+        except Exception:
+            voice_status = {"status": "down"}
+        data = {
+            "models": {"main": deps.settings.models.main, "utility": deps.settings.models.utility},
+            "voice_service": voice_status,
+            "mcp_servers": list(deps.settings.mcp_servers),
+            "is_admin": admin,
+        }
+        if admin:
+            audit = AuditLog(actions_db_path(deps.settings))
+            await audit.setup()
+            data["audit"] = await audit.recent(5)
+            data["users"] = {
+                "allowed": len(deps.settings.bot.allowed_user_ids),
+                "admins": len(deps.settings.bot.admin_ids),
+            }
+        return data
 
     @app.get("/api/webapp/settings")
     async def get_settings(user: dict = Depends(current_user)):
@@ -49,6 +74,41 @@ def create_webapp(deps: Deps) -> FastAPI:
     async def list_memories(user: dict = Depends(current_user)):
         facts = await deps.memory.list_facts(user["id"])
         return [{"key": f.key, "text": f.text, "category": f.category} for f in facts]
+
+    @app.post("/api/webapp/memories")
+    async def add_memory(payload: dict, user: dict = Depends(current_user)):
+        text = str(payload.get("text", "")).strip()
+        if not text:
+            raise HTTPException(status_code=400, detail="متن حافظه خالی است")
+        if len(text) > 500:
+            raise HTTPException(status_code=400, detail="متن حافظه نباید بیشتر از ۵۰۰ کاراکتر باشد")
+        category = str(payload.get("category", "عمومی")).strip() or "عمومی"
+        if len(category) > 40:
+            raise HTTPException(status_code=400, detail="نام دسته خیلی بلند است")
+        key = await deps.memory.remember(user["id"], text, category)
+        return {"key": key, "text": text, "category": category}
+
+    @app.post("/api/webapp/tts")
+    async def tts(payload: dict, user: dict = Depends(current_user)):
+        raw_text = str(payload.get("text", "")).strip()
+        if not raw_text:
+            raise HTTPException(status_code=400, detail="متن برای تولید صدا خالی است")
+        if len(raw_text) > 600:
+            raise HTTPException(status_code=400, detail="برای تست صوتی، متن حداکثر ۶۰۰ کاراکتر باشد")
+        model = payload.get("model", deps.settings.voice.model)
+        if model not in ("mini", "lite"):
+            raise HTTPException(status_code=400, detail="مدل صوتی نامعتبر است")
+        voice = str(payload.get("voice", deps.settings.voice.voice))
+        text = prepare_spoken_text(raw_text)
+        if not text:
+            raise HTTPException(status_code=400, detail="بعد از پاک‌سازی، متن فارسی قابل خواندنی نماند")
+        try:
+            wav = await CillaVoiceClient(deps.settings.voice.cilla_base_url).synthesize(
+                text, model=model, voice=voice
+            )
+        except VoiceUnavailableError as exc:
+            raise HTTPException(status_code=503, detail="سرویس صوتی در دسترس نیست") from exc
+        return Response(content=wav, media_type="audio/wav")
 
     @app.delete("/api/webapp/memories/{key}")
     async def delete_memory(key: str, user: dict = Depends(current_user)):

@@ -58,3 +58,55 @@ def test_dashboard_admin_only(client):
     r = c.get("/api/webapp/dashboard", headers=headers_admin)
     assert r.status_code == 200
     assert "models" in r.json()
+
+
+async def test_home_public_and_admin(settings):
+    deps = make_deps(settings)
+    c = TestClient(create_webapp(deps))
+    user_headers = {"X-Telegram-Init-Data": make_init_data(user_id=222, token="123:ABC")}
+    r = c.get("/api/webapp/home", headers=user_headers)
+    assert r.status_code == 200
+    data = r.json()
+    assert data["is_admin"] is False
+    assert "audit" not in data
+
+    admin_headers = {"X-Telegram-Init-Data": make_init_data(user_id=111, token="123:ABC")}
+    r = c.get("/api/webapp/home", headers=admin_headers)
+    assert r.status_code == 200
+    assert r.json()["is_admin"] is True
+    assert "audit" in r.json()
+
+
+async def test_add_memory_validation_and_success(settings):
+    deps = make_deps(settings)
+    c = TestClient(create_webapp(deps))
+    headers = {"X-Telegram-Init-Data": make_init_data(user_id=111, token="123:ABC")}
+    assert c.post("/api/webapp/memories", json={"text": "  "}, headers=headers).status_code == 400
+    r = c.post(
+        "/api/webapp/memories",
+        json={"text": "من پروژهٔ AgentTg را می‌سازم", "category": "پروژه"},
+        headers=headers,
+    )
+    assert r.status_code == 200
+    assert r.json()["category"] == "پروژه"
+    facts = await deps.memory.list_facts(111)
+    assert facts[0].text == "من پروژهٔ AgentTg را می‌سازم"
+
+
+async def test_tts_endpoint_returns_audio(settings, monkeypatch):
+    deps = make_deps(settings)
+
+    class FakeCilla:
+        def __init__(self, base_url):
+            pass
+
+        async def synthesize(self, text, model="lite", voice="parisa.wav"):
+            return b"RIFF-fake"
+
+    monkeypatch.setattr("agenttg.webapp.api.CillaVoiceClient", FakeCilla)
+    c = TestClient(create_webapp(deps))
+    headers = {"X-Telegram-Init-Data": make_init_data(user_id=111, token="123:ABC")}
+    r = c.post("/api/webapp/tts", json={"text": "سلام دنیا", "model": "mini", "voice": "parisa.wav"}, headers=headers)
+    assert r.status_code == 200
+    assert r.content == b"RIFF-fake"
+    assert r.headers["content-type"].startswith("audio/wav")

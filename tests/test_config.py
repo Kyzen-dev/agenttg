@@ -57,3 +57,15 @@ def test_load_env_file(tmp_path, monkeypatch):
     env.write_text("MY_TEST_VAR=hello\n# comment\n\n", encoding="utf-8")
     load_env_file(env)
     assert os.environ["MY_TEST_VAR"] == "hello"
+
+
+def test_load_env_file_with_bom(tmp_path, monkeypatch):
+    import os
+
+    from agenttg.main import load_env_file
+
+    monkeypatch.delenv("BOT_TOKEN", raising=False)
+    env = tmp_path / ".env"
+    env.write_bytes(b"\xef\xbb\xbfBOT_TOKEN=abc\n")
+    load_env_file(env)
+    assert os.environ["BOT_TOKEN"] == "abc"

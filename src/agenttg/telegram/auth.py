@@ -7,7 +7,11 @@ from agenttg.config import Settings
 
 
 def is_allowed(settings: Settings, user_id: int) -> bool:
-    return user_id in settings.bot.admin_ids or user_id in settings.bot.allowed_user_ids
+    return (
+        settings.bot.public
+        or user_id in settings.bot.admin_ids
+        or user_id in settings.bot.allowed_user_ids
+    )
 
 
 def is_admin(settings: Settings, user_id: int) -> bool:

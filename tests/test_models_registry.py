@@ -62,18 +62,17 @@ def test_openai_compatible_keyless(tmp_path, monkeypatch):
     assert isinstance(model, ChatOpenAI)
 
 
-def test_main_model_retries_transient(settings, monkeypatch):
-    from langchain_core.runnables import RunnableLambda
+def test_main_model_supports_bind_tools_with_retry_and_fallbacks(tmp_path, monkeypatch):
+    s = _settings(tmp_path, monkeypatch, main="openai-compatible:moonshotai/kimi-k3.1-pro:free")
+    s.models.base_url = "https://api.numes.ai/api/v1"
+    s.models.fallbacks = ["openai-compatible:z-ai/glm-5.3:free"]
+    model = build_main_model(s)
+    model.bind_tools([])  # نباید AttributeError بدهد
 
-    calls = {"n": 0}
 
-    def flaky(x):
-        calls["n"] += 1
-        if calls["n"] < 2:
-            raise RuntimeError("429")
-        return "ok"
-
-    monkeypatch.setattr("agenttg.models_registry._build_one", lambda spec, s: RunnableLambda(flaky))
-    model = build_main_model(settings)
-    assert model.invoke("x") == "ok"
-    assert calls["n"] == 2
+def test_openai_compatible_has_native_retries(tmp_path, monkeypatch):
+    s = _settings(tmp_path, monkeypatch, main="openai-compatible:qwen")
+    s.models.base_url = "http://localhost:11434/v1"
+    s.models.utility = "openai-compatible:qwen"
+    model = build_utility_model(s)
+    assert model.max_retries == 2

@@ -9,7 +9,7 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.store.sqlite import AsyncSqliteStore
 
 from agenttg.agent import Deps, build_graph
-from agenttg.config import Settings, load_settings
+from agenttg.config import Settings, load_env_file, load_settings
 from agenttg.memory import MemoryStore
 from agenttg.telegram.app import build_application
 
@@ -32,18 +32,6 @@ async def build_deps(settings: Settings) -> Deps:
         store=store,
         resources=[saver_cm, store_cm],
     )
-
-
-def load_env_file(path: Path = Path(".env")) -> None:
-    """بارگذاری سادهٔ .env (بدون بازنویسی متغیرهای موجود)."""
-    if not path.exists():
-        return
-    for line in path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
 
 
 async def _amain() -> None:

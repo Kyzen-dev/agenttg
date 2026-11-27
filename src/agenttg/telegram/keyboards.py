@@ -1,7 +1,7 @@
 """Inline keyboards: button-first navigation (no dead ends)."""
 from __future__ import annotations
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 
 from agenttg.memory import MemoryFact
 
@@ -9,16 +9,18 @@ VOICE_MODES_FA = {"off": "خاموش", "on": "همیشه", "auto": "خودکار
 _NEXT_VOICE = {"off": "auto", "auto": "on", "on": "off"}
 
 
-def start_keyboard() -> InlineKeyboardMarkup:
+def start_keyboard(public_url: str | None = None) -> InlineKeyboardMarkup:
+    first = (
+        InlineKeyboardButton("🎛 پنل وب", web_app=WebAppInfo(url=public_url))
+        if public_url
+        else InlineKeyboardButton("💬 راهنمای گفتگو", callback_data="nav:help")
+    )
     return InlineKeyboardMarkup(
         [
-            [
-                InlineKeyboardButton("💬 گفتگو", callback_data="noop:chat"),
-                InlineKeyboardButton("⚙️ تنظیمات", callback_data="nav:settings"),
-            ],
+            [first, InlineKeyboardButton("⚙️ تنظیمات", callback_data="nav:settings")],
             [
                 InlineKeyboardButton("🧠 حافظه", callback_data="nav:memory"),
-                InlineKeyboardButton("❓ کمک", callback_data="nav:help"),
+                InlineKeyboardButton("❓ راهنما", callback_data="nav:help"),
             ],
         ]
     )

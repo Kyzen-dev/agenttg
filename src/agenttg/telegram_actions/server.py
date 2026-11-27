@@ -11,7 +11,7 @@ from fastmcp import FastMCP
 from telegram import Bot, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.constants import ReactionEmoji
 
-from agenttg.config import Settings, load_settings
+from agenttg.config import Settings, load_env_file, load_settings
 from agenttg.telegram_actions.approvals import ApprovalManager
 from agenttg.telegram_actions.audit import AuditLog
 from agenttg.telegram_actions.journal import MessageJournal
@@ -177,6 +177,7 @@ async def build_server(settings: Settings, bot=None, journal=None, audit=None, a
 
 
 async def _amain() -> None:
+    load_env_file()
     settings = load_settings(Path(os.environ.get("AGENTTG_CONFIG", "config.yaml")))
     mcp = await build_server(settings)
     transport = os.environ.get("TG_ACTIONS_TRANSPORT", "stdio")

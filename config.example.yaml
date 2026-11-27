@@ -1,8 +1,9 @@
 # نمونهٔ پیکربندی نمونهٔ AgentTg — برای هر مشتری یک کپی از این فایل
 bot:
   token: ${BOT_TOKEN}
+  public: false                      # true = پاسخ به همه؛ false = فقط لیست سفید
   admin_ids: [111111111]          # آیدی عددی تلگرام مالک(ها)
-  allowed_user_ids: [111111111]   # لیست سفید کاربران مجاز
+  allowed_user_ids: [111111111]   # لیست سفید کاربران مجاز (وقتی public=false)
   polling: true
 
 models:

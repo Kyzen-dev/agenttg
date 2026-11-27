@@ -1,6 +1,8 @@
 from types import SimpleNamespace
 
-from agenttg.telegram.app import _on_callback
+from telegram.error import BadRequest
+
+from agenttg.telegram.app import _on_callback, _safe_edit
 from agenttg.telegram_actions.approvals import ApprovalManager
 from tests.test_telegram_handlers import make_deps
 
@@ -51,3 +53,24 @@ async def test_approve_callback_admin_only(settings, tmp_path):
     context = SimpleNamespace(bot_data={"deps": deps, "approvals": approvals}, bot=None)
     await _on_callback(_update(query, uid=222), context)  # 222 مجاز ولی مالک نیست
     assert await approvals.status(approval_id) == "pending"
+
+
+async def test_safe_edit_ignores_message_not_modified():
+    class NoChangeQuery:
+        async def edit_message_text(self, text, reply_markup=None):
+            raise BadRequest("Message is not modified: specified new message content")
+
+    await _safe_edit(NoChangeQuery(), "همان متن")  # نباید exception بدهد
+
+
+async def test_safe_edit_reraises_real_errors():
+    class RealErrorQuery:
+        async def edit_message_text(self, text, reply_markup=None):
+            raise BadRequest("Chat not found")
+
+    try:
+        await _safe_edit(RealErrorQuery(), "متن")
+    except BadRequest as exc:
+        assert "Chat not found" in str(exc)
+    else:
+        raise AssertionError("خطای واقعی نباید نادیده گرفته شود")

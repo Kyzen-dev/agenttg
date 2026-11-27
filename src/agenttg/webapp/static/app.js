@@ -1,157 +1,210 @@
-/* AgentTg Mini App — Telegram theme-aware, initData-authenticated. */
-const tg = window.Telegram.WebApp;
-tg.ready();
-tg.expand();
+/* AgentTg Mini App — theme-aware, initData-authenticated, accessible navigation. */
+const tg = window.Telegram?.WebApp;
+if (tg) { tg.ready(); tg.expand(); }
 
-const $ = (sel) => document.querySelector(sel);
-const HEADERS = { "X-Telegram-Init-Data": tg.initData, "Content-Type": "application/json" };
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => [...document.querySelectorAll(s)];
+const HEADERS = { "X-Telegram-Init-Data": tg?.initData || "", "Content-Type": "application/json" };
+const state = { settings: null, home: null, memories: [], ttsModel: "lite", audioUrl: null };
 
-let state = { settings: null, memories: [], dashboard: null };
-
-function toast(text) {
-  const el = $("#toast");
-  el.textContent = text;
-  el.hidden = false;
-  setTimeout(() => { el.hidden = true; }, 2600);
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
 }
-
+function toast(text) {
+  const node = $("#toast");
+  node.textContent = text;
+  node.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { node.hidden = true; }, 3200);
+}
 async function api(path, options = {}) {
   const resp = await fetch(path, { ...options, headers: { ...HEADERS, ...(options.headers || {}) } });
-  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-  return resp.json();
+  if (!resp.ok) {
+    let detail = `HTTP ${resp.status}`;
+    try { detail = (await resp.json()).detail || detail; } catch { /* non-json */ }
+    throw new Error(detail);
+  }
+  return options.raw ? resp : resp.json();
 }
 
-/* ---------- Tabs ---------- */
-document.querySelectorAll(".tab").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
-    document.querySelectorAll(".page").forEach((p) => p.classList.remove("active"));
-    btn.classList.add("active");
-    $(`#page-${btn.dataset.tab}`).classList.add("active");
-    tg.BackButton.hide();
-    if (btn.dataset.tab === "memories") loadMemories();
-    if (btn.dataset.tab === "dashboard") loadDashboard();
+/* ---------- Router ---------- */
+function navigate(page) {
+  $$(".page").forEach((p) => { p.hidden = p.id !== `page-${page}`; p.classList.toggle("active", p.id === `page-${page}`); });
+  $$(".nav-item").forEach((b) => {
+    const active = b.dataset.page === page;
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-selected", String(active));
   });
+  if (page === "memories") loadMemories();
+  if (page === "home") loadHome();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+$$(".nav-item").forEach((b) => b.addEventListener("click", () => navigate(b.dataset.page)));
+
+/* ---------- Home ---------- */
+function statCard(label, value, cls = "") {
+  const card = el("div", "stat-card");
+  card.append(el("div", "label", label), el("div", `value ${cls}`, value));
+  return card;
+}
+function shortModel(value) {
+  if (!value) return "—";
+  return value.replace("openai-compatible:", "");
+}
+async function loadHome() {
+  try {
+    const d = await api("/api/webapp/home");
+    state.home = d;
+    const online = d.voice_service && d.voice_service.status !== "down";
+    $("#hero-service").textContent = online ? "سرویس صوتی متصل و آماده" : "سرویس صوتی قطع است";
+    $("#hero-model").textContent = shortModel(d.models.main);
+    const dot = $("#header-status");
+    dot.className = `status-dot ${online ? "online" : "down"}`;
+    const grid = $("#stats-grid");
+    grid.replaceChildren(
+      statCard("مدل کمکی", shortModel(d.models.utility)),
+      statCard("سرویس صوتی", online ? "🟢 متصل" : "🔴 قطع", online ? "ok" : "down"),
+      statCard("سرورهای MCP", String(d.mcp_servers.length)),
+    );
+    const mcp = $("#mcp-list");
+    mcp.replaceChildren();
+    if (!d.mcp_servers.length) mcp.append(el("p", "hint", "سروری فعال نیست؛ از presets در config اضافه کن."));
+    d.mcp_servers.forEach((name) => mcp.append(el("span", "mcp-chip", name)));
+    $("#admin-zone").hidden = !d.is_admin;
+    if (d.is_admin) {
+      const audit = $("#audit-list");
+      audit.replaceChildren();
+      if (!d.audit.length) audit.append(el("p", "hint", "هنوز اکشنی ثبت نشده است."));
+      d.audit.forEach((a) => {
+        const item = el("div", "audit-item", `${a.action} ← ${a.target}`);
+        item.append(el("div", "meta", a.result));
+        audit.append(item);
+      });
+      grid.append(statCard("کاربران مجاز", String(d.users.allowed)), statCard("مالکان", String(d.users.admins)));
+    }
+  } catch (e) {
+    $("#hero-service").textContent = "اتصال به backend ناموفق";
+    toast(e.message);
+  }
+}
+
+/* ---------- Memories ---------- */
+function renderMemories(filter = "") {
+  const list = $("#memory-list");
+  list.replaceChildren();
+  const items = state.memories.filter((m) => m.text.includes(filter) || m.category.includes(filter));
+  $("#memory-empty").hidden = state.memories.length !== 0;
+  $("#memory-count").textContent = String(state.memories.length).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[d]);
+  items.forEach((m) => {
+    const card = el("div", "card memory-card");
+    const body = el("div", "fact");
+    body.append(el("span", "category-chip", m.category), document.createElement("br"), document.createTextNode(m.text));
+    const del = el("button", "delete-btn", "🗑");
+    del.setAttribute("aria-label", `حذف ${m.text.slice(0, 30)}`);
+    del.addEventListener("click", async () => {
+      try {
+        await api(`/api/webapp/memories/${m.key}`, { method: "DELETE" });
+        state.memories = state.memories.filter((x) => x.key !== m.key);
+        renderMemories($("#memory-search").value);
+        toast("از حافظه حذف شد");
+      } catch (e) { toast(e.message); }
+    });
+    card.append(body, del);
+    list.append(card);
+  });
+}
+async function loadMemories() {
+  try {
+    state.memories = await api("/api/webapp/memories");
+    renderMemories($("#memory-search").value);
+  } catch (e) { toast(e.message); }
+}
+$("#memory-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const text = $("#memory-text").value.trim();
+  if (!text) return;
+  const button = event.target.querySelector("button[type=submit]");
+  button.disabled = true;
+  try {
+    const saved = await api("/api/webapp/memories", {
+      method: "POST",
+      body: JSON.stringify({ text, category: $("#memory-category").value }),
+    });
+    state.memories.unshift(saved);
+    $("#memory-text").value = "";
+    renderMemories();
+    toast("در حافظه ذخیره شد");
+  } catch (e) { toast(e.message); } finally { button.disabled = false; }
+});
+$("#memory-search").addEventListener("input", (e) => renderMemories(e.target.value));
+
+/* ---------- Voice studio ---------- */
+$$("#tts-model button").forEach((b) => b.addEventListener("click", () => {
+  state.ttsModel = b.dataset.value;
+  $$("#tts-model button").forEach((x) => x.classList.toggle("selected", x === b));
+}));
+$("#tts-generate").addEventListener("click", async () => {
+  const text = $("#tts-text").value.trim();
+  if (!text) { toast("متن فارسی بنویس تا به صدا تبدیل شود"); return; }
+  const button = $("#tts-generate");
+  button.disabled = true;
+  button.textContent = "در حال ساخت صدا…";
+  try {
+    const resp = await api("/api/webapp/tts", {
+      method: "POST",
+      body: JSON.stringify({ text, model: state.ttsModel, voice: $("#tts-voice").value }),
+      raw: true,
+    });
+    const blob = await resp.blob();
+    if (state.audioUrl) URL.revokeObjectURL(state.audioUrl);
+    state.audioUrl = URL.createObjectURL(blob);
+    const player = $("#audio-player");
+    player.src = state.audioUrl;
+    $("#audio-result").hidden = false;
+    await player.play().catch(() => {});
+    toast("صدا آماده است");
+  } catch (e) { toast(e.message); } finally {
+    button.disabled = false;
+    button.textContent = "تولید و پخش صدا ♪";
+  }
 });
 
 /* ---------- Settings ---------- */
 function renderSettings() {
   const s = state.settings;
   if (!s) return;
-  $("#bot-title").textContent = s.persona.name || "دستیار هوشمند";
   $("#voice-model").textContent = s.voice_model;
   $("#voice-name").textContent = s.voice_name;
-  $("#main-model").textContent = s.main_model;
+  $("#main-model").textContent = shortModel(s.main_model);
   $("#persona-name").textContent = s.persona.name;
   $("#persona-tone").textContent = s.persona.tone;
-  document.querySelectorAll("#voice-mode button").forEach((b) => {
-    b.classList.toggle("selected", b.dataset.value === s.voice_mode);
-  });
-  $("#tab-dashboard").hidden = !s.is_admin;
+  $$("#voice-mode button").forEach((b) => b.classList.toggle("selected", b.dataset.value === s.voice_mode));
 }
-
-document.querySelectorAll("#voice-mode button").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    state.settings.voice_mode = btn.dataset.value;
-    renderSettings();
-    tg.MainButton.setText("ذخیره تغییرات").show();
-  });
+$$("#voice-mode button").forEach((b) => b.addEventListener("click", () => {
+  state.settings.voice_mode = b.dataset.value;
+  renderSettings();
+}));
+$("#settings-save").addEventListener("click", async () => {
+  const button = $("#settings-save");
+  button.disabled = true;
+  try {
+    await api("/api/webapp/settings", { method: "POST", body: JSON.stringify({ voice_mode: state.settings.voice_mode }) });
+    toast("تنظیمات ذخیره شد");
+  } catch (e) { toast(e.message); } finally { button.disabled = false; }
 });
-
-tg.MainButton.onClick(async () => {
-  tg.MainButton.showProgress(true).disable();
-  try {
-    await api("/api/webapp/settings", {
-      method: "POST",
-      body: JSON.stringify({ voice_mode: state.settings.voice_mode }),
-    });
-    toast("✅ تنظیمات ذخیره شد");
-    tg.MainButton.hide();
-  } catch (e) {
-    toast("⚠️ ذخیره نشد — دوباره تلاش کنید");
-  } finally {
-    tg.MainButton.hideProgress().enable();
-  }
-});
-
-/* ---------- Memories ---------- */
-function renderMemories(filter = "") {
-  const list = $("#memory-list");
-  list.innerHTML = "";
-  const items = state.memories.filter((m) => m.text.includes(filter) || m.category.includes(filter));
-  $("#memory-empty").hidden = state.memories.length !== 0;
-  items.forEach((m) => {
-    const card = document.createElement("div");
-    card.className = "card memory-card";
-    const body = document.createElement("div");
-    body.className = "text";
-    const chip = document.createElement("span");
-    chip.className = "chip";
-    chip.textContent = m.category;
-    const p = document.createElement("div");
-    p.textContent = m.text;
-    body.append(chip, p);
-    const del = document.createElement("button");
-    del.className = "delete-btn";
-    del.textContent = "🗑";
-    del.setAttribute("aria-label", "حذف");
-    del.addEventListener("click", async () => {
-      try {
-        await api(`/api/webapp/memories/${m.key}`, { method: "DELETE" });
-        state.memories = state.memories.filter((x) => x.key !== m.key);
-        renderMemories($("#memory-search").value);
-        toast("🗑 حذف شد");
-      } catch (e) {
-        toast("⚠️ حذف نشد");
-      }
-    });
-    card.append(body, del);
-    list.appendChild(card);
-  });
-}
-
-async function loadMemories() {
-  try {
-    state.memories = await api("/api/webapp/memories");
-    renderMemories();
-  } catch (e) {
-    toast("⚠️ دریافت حافظه ناموفق بود");
-  }
-}
-
-$("#memory-search").addEventListener("input", (e) => renderMemories(e.target.value));
-
-/* ---------- Dashboard ---------- */
-function statCard(label, value, cls = "") {
-  return `<div class="stat-card"><div class="label">${label}</div><div class="value ${cls}">${value}</div></div>`;
-}
-
-async function loadDashboard() {
-  try {
-    const d = await api("/api/webapp/dashboard");
-    const vs = d.voice_service && d.voice_service.status !== "down" ? ["🟢 فعال", "ok"] : ["🔴 قطع", "down"];
-    $("#stats-grid").innerHTML =
-      statCard("مدل اصلی", d.models.main) +
-      statCard("مدل کمکی", d.models.utility) +
-      statCard("سرویس صوتی", ...vs) +
-      statCard("سرورهای MCP", d.mcp_servers.length) +
-      statCard("کاربران مجاز", d.users.allowed) +
-      statCard("مالکان", d.users.admins);
-    const audit = $("#audit-list");
-    audit.innerHTML = d.audit.length
-      ? d.audit.map((a) => `<div class="audit-item">${a.action} ← ${a.target}<div class="meta">${a.result}</div></div>`).join("")
-      : '<p class="hint">هنوز اکشنی ثبت نشده است.</p>';
-  } catch (e) {
-    toast("⚠️ داشبورد در دسترس نیست");
-  }
-}
 
 /* ---------- Boot ---------- */
 (async () => {
   try {
-    state.settings = await api("/api/webapp/settings");
+    const [settings, home] = await Promise.all([api("/api/webapp/settings"), api("/api/webapp/home")]);
+    state.settings = settings;
+    state.home = home;
     renderSettings();
+    loadHome();
   } catch (e) {
-    toast("⚠️ احراز هویت ناموفق — پنل را از داخل تلگرام باز کنید");
+    toast("برای استفاده، پنل را از داخل تلگرام باز کن");
   }
 })();

@@ -35,7 +35,7 @@ uv run python scripts/benchmark_stt.py --samples data/stt-samples --engines cill
 - `streaming.py` — ResponseStreamer: edit-in-place، throttle ۲s، chunk بر اساس **UTF-16** (نه code point)، `_retrying` برای همهٔ send/edit (RetryAfter).
 - `telegram/` — `app.py` wiring (TypeHandler auth در group=-1، هندلرها، callback router، post_init با ژورنال+approvals+set_my_commands+menu button)؛ `handlers.py` منطق خالص (on_text با فیلتر `langgraph_node=="model"` و دکمهٔ توقف و lock و last_failed_text)؛ `voice_handlers.py` ویس→رونویسی نمایش‌داده‌شده→agent→TTS.
 - `telegram_actions/` — سرور FastMCP `server.py` (۱۳ ابزار): safety سه‌سطحی در `safety.py`، approvals کراس‌پروسس روی SQLite (`approvals.py`)، audit (`audit.py`)، ژورنال گروه (`journal.py` — Bot API تاریخچه ندارد، خودمان ثبت می‌کنیم). DB جدا: `actions.db`.
-- `webapp/` — `security.py` (HMAC initData + auth_date)، `api.py` (FastAPI: settings/memories/dashboard + StaticFiles)، `static/` (vanilla JS، RTL، Vazirmatn، theme variables تلگرام). header احراز: `X-Telegram-Init-Data`.
+- `webapp/` — `security.py` (HMAC initData + auth_date)، `api.py` (FastAPI: home/settings/memories/dashboard + POST memories + POST tts + StaticFiles)، `static/` (vanilla JS، RTL، Vazirmatn، theme variables تلگرام). header احراز: `X-Telegram-Init-Data`.
 - `mcp_client.py` — `load_mcp_tools` با ایزولاسیون خطای per-server (MCPAdapter از langchain[mcp]).
 
 ## Critical constraints
