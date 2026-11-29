@@ -90,6 +90,10 @@ def create_webapp(deps: Deps) -> FastAPI:
 
     @app.post("/api/webapp/tts")
     async def tts(payload: dict, user: dict = Depends(current_user)):
+        if not is_admin(deps.settings, user["id"]):
+            allowed, retry_after = deps.rate_limiter.check(user["id"])
+            if not allowed:
+                raise HTTPException(status_code=429, detail=f"لطفاً {retry_after} ثانیه بعد دوباره تلاش کنید")
         raw_text = str(payload.get("text", "")).strip()
         if not raw_text:
             raise HTTPException(status_code=400, detail="متن برای تولید صدا خالی است")
@@ -103,9 +107,10 @@ def create_webapp(deps: Deps) -> FastAPI:
         if not text:
             raise HTTPException(status_code=400, detail="بعد از پاک‌سازی، متن فارسی قابل خواندنی نماند")
         try:
-            wav = await CillaVoiceClient(deps.settings.voice.cilla_base_url).synthesize(
-                text, model=model, voice=voice
-            )
+            async with deps.voice_lock:
+                wav = await CillaVoiceClient(deps.settings.voice.cilla_base_url).synthesize(
+                    text, model=model, voice=voice
+                )
         except VoiceUnavailableError as exc:
             raise HTTPException(status_code=503, detail="سرویس صوتی در دسترس نیست") from exc
         return Response(content=wav, media_type="audio/wav")

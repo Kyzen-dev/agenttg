@@ -16,7 +16,8 @@ logger = logging.getLogger(__name__)
 async def on_voice(deps: Deps, chat_id: int, user_id: int, audio_path: Path | str, bot) -> None:
     cilla = CillaVoiceClient(deps.settings.voice.cilla_base_url)
     try:
-        transcript = (await cilla.transcribe(Path(audio_path))).strip()
+        async with deps.voice_lock:
+            transcript = (await cilla.transcribe(Path(audio_path))).strip()
     except VoiceUnavailableError:
         logger.warning("cilla transcribe unavailable")
         await bot.send_message(chat_id, "🎙 سرویس صوتی در دسترس نیست. لطفاً متن بنویسید یا کمی بعد تلاش کنید.")
@@ -37,9 +38,10 @@ async def on_voice(deps: Deps, chat_id: int, user_id: int, audio_path: Path | st
         return
     try:
         await bot.send_chat_action(chat_id, "record_voice")
-        wav = await cilla.synthesize(
-            spoken, model=deps.settings.voice.model, voice=deps.settings.voice.voice
-        )
+        async with deps.voice_lock:
+            wav = await cilla.synthesize(
+                spoken, model=deps.settings.voice.model, voice=deps.settings.voice.voice
+            )
     except VoiceUnavailableError:
         await bot.send_message(chat_id, "🎙 سرویس صوتی در دسترس نیست؛ پاسخ متنی بالا کافی است.")
         return

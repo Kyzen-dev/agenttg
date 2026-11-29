@@ -109,7 +109,7 @@ async def test_model_set_admin_only(settings, monkeypatch):
 
 def test_keyboards():
     kb = start_keyboard()
-    assert len(kb.inline_keyboard) == 2  # ۴ tile در دو سطر
+    assert len(kb.inline_keyboard) == 3  # گفتگو + پنل/تنظیمات + حافظه/راهنما
     sk = settings_keyboard("auto", is_admin=True)
     labels = [b.text for row in sk.inline_keyboard for b in row]
     assert any("✓" in lbl for lbl in labels)

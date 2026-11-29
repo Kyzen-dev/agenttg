@@ -15,6 +15,7 @@ from agenttg.mcp_client import load_mcp_tools
 from agenttg.memory import MemoryStore
 from agenttg.models_registry import build_main_model, build_utility_model
 from agenttg.prompts import build_system_prompt
+from agenttg.rate_limit import RateLimiter
 from agenttg.tools import build_core_tools
 from agenttg.tools.datetime_tool import current_datetime_tool
 
@@ -85,6 +86,8 @@ class Deps:
     user_state: dict[int, dict[str, Any]] = field(default_factory=dict)
     resources: list[Any] = field(default_factory=list)  # context managerهای باز (برای بستن در shutdown)
     chat_locks: dict[int, asyncio.Lock] = field(default_factory=dict)
+    rate_limiter: RateLimiter = field(default_factory=RateLimiter)
+    voice_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     def lock_for(self, chat_id: int) -> asyncio.Lock:
         """سریال‌سازی فراخوانی‌های graph روی یک چت (checkpoint مشترک)."""

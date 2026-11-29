@@ -28,8 +28,8 @@ uv run python scripts/benchmark_stt.py --samples data/stt-samples --engines cill
 ## Architecture
 
 - `config.py` — Settings تایپ‌شده از YAML یک‌فایلی + `${ENV_VAR}` (الزامی) و متغیرهای اختیاری در `OPTIONAL_ENV_VARS` (نبودن → None). `.env` فقط در `main.load_env_file` خوانده می‌شود.
-- `agent.py` — `build_graph(settings, checkpointer, store, *, model, utility_model, summarize_messages, keep_messages)`: create_agent + `SummarizationMiddleware` + `MemoryInjectionMiddleware` (request.override(system_message=...)) + ابزارهای MCP. `Deps` دیتاکلاس مرکزی: user_state، resources، chat_locks (lock_for). `thread_id_for(chat_id)` + `current_thread(deps, chat_id)` (پسوند /new).
-- `models_registry.py` — `init_chat_model` + پیشوند `openai-compatible:` (base_url اجباری، api_key اختیاری `"local-no-key"`) + `with_retry(stop_after_attempt=2)` + `with_fallbacks`.
+- `agent.py` — `build_graph(settings, checkpointer, store, *, model, utility_model, summarize_messages, keep_messages)`: create_agent + `SummarizationMiddleware` + `MemoryInjectionMiddleware` (request.override(system_message=...)) + ابزارهای MCP. `Deps` دیتاکلاس مرکزی: user_state، resources، chat_locks (lock_for)، rate_limiter (۸/دقیقه و ۶۰/ساعت per-user)، voice_lock (تک‌پردازش STT/TTS). `thread_id_for(chat_id)` + `current_thread(deps, chat_id)` (پسوند /new).
+- `models_registry.py` — `init_chat_model` + پیشوند `openai-compatible:` (base_url اجباری، api_key اختیاری `"local-no-key"`) + `max_retries=2` بومی provider (بدون RunnableRetry که bind_tools را می‌شکند) + `with_fallbacks`.
 - `memory.py` — `MemoryStore` روی BaseStore (namespace=("memories", user_id))؛ remember→key (uuid)، list (تازه‌ترین اول، timestamp اکیداً افزایشی برای ویندوز)، forget_by_id/forget، injection_text با بودجهٔ ۳۰۰/fact و ۲۰۰۰ جمع.
 - `tools/` — datetime شمسی (اعداد فارسی)، web_search (Tavily→DDG، timeout، clamp)، fetch_url (ضد SSRF: اعتبارسنجی IP در هر ریدایرکت + سقف بایت)، memory_tools (ToolRuntime).
 - `streaming.py` — ResponseStreamer: edit-in-place، throttle ۲s، chunk بر اساس **UTF-16** (نه code point)، `_retrying` برای همهٔ send/edit (RetryAfter).

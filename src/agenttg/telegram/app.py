@@ -17,7 +17,7 @@ from telegram.ext import (
 from agenttg.config import Settings
 from agenttg.telegram import handlers as h
 from agenttg.telegram.auth import AuthMiddleware, is_admin
-from agenttg.telegram.keyboards import settings_keyboard, start_keyboard
+from agenttg.telegram.keyboards import back_row, settings_keyboard, start_keyboard
 from agenttg.telegram_actions.approvals import ApprovalManager
 from agenttg.telegram_actions.audit import AuditLog
 from agenttg.telegram_actions.journal import MessageJournal
@@ -208,6 +208,14 @@ async def _on_callback(update, context):
 
     if data == "nav:start" or data == "noop:chat":
         await _safe_edit(query, h.START_TEXT, reply_markup=_start_kb(deps))
+    elif data == "nav:chat":
+        await _safe_edit(
+            query,
+            "💬 فقط پیامت را بفرست — همین‌جا مستقیم به هوش مصنوعی می‌رسد.\n"
+            "مثلاً: «آخرین خبرهای AI رو با منبع بگو» یا «یادت باشه قهوه دوست دارم».\n"
+            "برای شروع صوتی، یک ویس کوتاه بفرست.",
+            reply_markup=InlineKeyboardMarkup([back_row()]),
+        )
     elif data == "nav:settings":
         await _safe_edit(query, 
             h.settings_text(),

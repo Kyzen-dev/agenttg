@@ -46,6 +46,11 @@ def voice_mode_of(deps: Deps, user_id: int) -> str:
 
 
 async def on_text(deps: Deps, chat_id: int, user_id: int, text: str, bot) -> str | None:
+    if not is_admin(deps.settings, user_id):
+        allowed, retry_after = deps.rate_limiter.check(user_id)
+        if not allowed:
+            await bot.send_message(chat_id, f"⏳ کمی آرام‌تر! لطفاً {retry_after} ثانیه بعد دوباره بفرست.")
+            return None
     async with deps.lock_for(chat_id):
         state = deps.user_state.setdefault(chat_id, {})
         state["stop"] = False

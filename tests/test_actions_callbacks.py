@@ -63,6 +63,14 @@ async def test_safe_edit_ignores_message_not_modified():
     await _safe_edit(NoChangeQuery(), "همان متن")  # نباید exception بدهد
 
 
+async def test_nav_chat_guides_user_to_send_message(settings, tmp_path):
+    deps = make_deps(settings)
+    query = FakeQuery("nav:chat")
+    context = SimpleNamespace(bot_data={"deps": deps}, bot=None)
+    await _on_callback(_update(query), context)
+    assert "مستقیم به هوش مصنوعی" in query.edited
+
+
 async def test_safe_edit_reraises_real_errors():
     class RealErrorQuery:
         async def edit_message_text(self, text, reply_markup=None):
