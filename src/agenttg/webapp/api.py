@@ -105,7 +105,10 @@ def create_webapp(deps: Deps) -> FastAPI:
         voice = str(payload.get("voice", deps.settings.voice.voice))
         text = prepare_spoken_text(raw_text)
         if not text:
-            raise HTTPException(status_code=400, detail="بعد از پاک‌سازی، متن فارسی قابل خواندنی نماند")
+            raise HTTPException(
+                status_code=400,
+                detail="فقط متن فارسی پشتیبانی می‌شود؛ کلمات انگلیسی و ایموجی حذف می‌شوند",
+            )
         try:
             async with deps.voice_lock:
                 wav = await CillaVoiceClient(deps.settings.voice.cilla_base_url).synthesize(

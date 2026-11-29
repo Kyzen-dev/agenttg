@@ -110,3 +110,11 @@ async def test_tts_endpoint_returns_audio(settings, monkeypatch):
     assert r.status_code == 200
     assert r.content == b"RIFF-fake"
     assert r.headers["content-type"].startswith("audio/wav")
+
+
+def test_tts_rejects_non_persian_text(client):
+    c, _ = client
+    headers = {"X-Telegram-Init-Data": make_init_data(user_id=111, token="123:ABC")}
+    r = c.post("/api/webapp/tts", json={"text": "hello world only english"}, headers=headers)
+    assert r.status_code == 400
+    assert "فارسی" in r.json()["detail"]

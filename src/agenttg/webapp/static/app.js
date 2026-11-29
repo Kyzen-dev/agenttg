@@ -149,6 +149,7 @@ $$("#tts-model button").forEach((b) => b.addEventListener("click", () => {
 $("#tts-generate").addEventListener("click", async () => {
   const text = $("#tts-text").value.trim();
   if (!text) { toast("متن فارسی بنویس تا به صدا تبدیل شود"); return; }
+  if (!/[\u0600-\u06FF]/.test(text)) { toast("فقط متن فارسی پشتیبانی می‌شود"); return; }
   const button = $("#tts-generate");
   button.disabled = true;
   button.textContent = "در حال ساخت صدا…";
