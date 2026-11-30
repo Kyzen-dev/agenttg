@@ -9,6 +9,7 @@ from telegram.ext import (
     Application,
     CallbackQueryHandler,
     CommandHandler,
+    InlineQueryHandler,
     MessageHandler,
     TypeHandler,
     filters,
@@ -18,6 +19,7 @@ from agenttg.briefing import send_briefing
 from agenttg.config import Settings
 from agenttg.telegram import handlers as h
 from agenttg.telegram.auth import AuthMiddleware, is_admin
+from agenttg.telegram.inline_handlers import on_inline_query
 from agenttg.telegram.keyboards import back_row, settings_keyboard, start_keyboard
 from agenttg.telegram.reminder_handlers import on_cancel_reminder, on_reminders
 from agenttg.telegram_actions.approvals import ApprovalManager
@@ -284,6 +286,10 @@ async def _on_callback(update, context):
         await _safe_edit(query, f"{query.message.text}\n\n{suffix}")
 
 
+async def _on_inline_query(update, context):
+    await on_inline_query(context.bot_data["deps"], update.inline_query, context.bot)
+
+
 async def _on_error(update, context):
     logger.error("handler error", exc_info=context.error)
     try:
@@ -316,6 +322,7 @@ def build_application(settings: Settings, deps) -> Application:
     app.add_handler(CommandHandler("audit", _cmd_audit))
     app.add_handler(CommandHandler("model", _cmd_model))
     app.add_handler(CommandHandler("voice", _cmd_voice))
+    app.add_handler(InlineQueryHandler(_on_inline_query))
     app.add_handler(CallbackQueryHandler(_on_callback))
     app.add_handler(MessageHandler(filters.VOICE | filters.AUDIO, _on_voice))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, _on_text))

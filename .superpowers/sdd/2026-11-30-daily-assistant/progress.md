@@ -2,3 +2,4 @@
 Pre-flight: shared interfaces consistent (ReminderStore → tools/handlers → briefing → smoke)
 Task 1: complete (..50fee7f, tests: tests/test_reminders.py → 4/4 pass)
 Task 2: complete (..4ccb801, tests: tests/test_reminder_handlers.py → 3/3, full suite green)
+Task 3: complete (..a19dd2c, tests: tests/test_briefing.py → 3/3)
