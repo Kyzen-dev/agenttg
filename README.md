@@ -17,6 +17,11 @@
 | 🎙 صوت | ویس → رونویسی نمایش‌داده‌شده → پاسخ؛ سه حالت off/on/auto؛ TTS فارسی با Cilla (Lite/Mini)، خلاصهٔ گفتاری کوتاه، WAV→OGG Opus |
 | 👥 گروه | فعال‌سازی با منشن/ریپلای، نام فرستنده در context، ژورنال پیام‌ها برای خلاصه‌سازی |
 | 🎛 Mini App | سه صفحه: تنظیمات، حافظه (جستجو/حذف)، داشبورد مالک (وضعیت سرویس‌ها، MCP، audit) — احراز HMAC رسمی، تم بومی تلگرام، RTL + Vazirmatn |
+| ⏰ یادآور | ساخت با زبان طبیعی، once/daily/weekly، `/reminders` و حذف — پایدار در SQLite پس از restart |
+| 🌅 Briefing | `/briefing now` + ارسال روزانه ۹:۰۰ تهران: کارهای امروز و اخبار AI با منبع |
+| 💬 Inline Mode | `@FjAgentbot سؤال` در Saved Messages یا هر چت — بدون باز کردن ربات |
+| 🎛 کنترل بدون Mini App | `/memory` افزودن/جستجو/حذف، `/tts` با Mini/Lite و انتخاب صدا، `/voices` |
+| 🩺 پایداری | `scripts/watchdog.ps1` برای restart خودکار AgentTg/Cilla/Cloudflare و اصلاح URL تونل |
 
 ## راه‌اندازی سریع (ویندوز)
 
@@ -41,7 +46,7 @@ mcp_servers:
 ## تست و lint
 
 ```powershell
-uv run python -m pytest tests/ -q     # ۱۲۶ تست آفلاین
+uv run python -m pytest tests/ -q     # ۱۴۶ تست آفلاین
 ruff check .
 ```
 

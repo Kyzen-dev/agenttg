@@ -37,6 +37,12 @@ uv run python scripts/benchmark_stt.py --samples data/stt-samples --engines cill
 - `telegram_actions/` — سرور FastMCP `server.py` (۱۳ ابزار): safety سه‌سطحی در `safety.py`، approvals کراس‌پروسس روی SQLite (`approvals.py`)، audit (`audit.py`)، ژورنال گروه (`journal.py` — Bot API تاریخچه ندارد، خودمان ثبت می‌کنیم). DB جدا: `actions.db`.
 - `webapp/` — `security.py` (HMAC initData + auth_date)، `api.py` (FastAPI: home/settings/memories/dashboard + POST memories + POST tts + StaticFiles)، `static/` (vanilla JS، RTL، Vazirmatn، theme variables تلگرام). header احراز: `X-Telegram-Init-Data`.
 - `mcp_client.py` — `load_mcp_tools` با ایزولاسیون خطای per-server (MCPAdapter از langchain[mcp]).
+- `reminders.py` — `ReminderStore` روی SQLite (`reminders.db`) + `ReminderScheduler` و `reminder_scheduler_loop` برای dueها (once/daily/weekly)؛ بازیابی پس از restart.
+- `briefing.py` — `build_briefing/send_briefing` (یادآورهای امروز + اخبار AI) و `daily_briefing_loop` ساعت ۹:۰۰ تهران.
+- `telegram/reminder_handlers.py` — `/reminders` با دکمهٔ 🗑؛ `tools/reminder_tools.py` — `create_reminder/list_reminders` با ToolRuntime (chat_id/user_id/reminder_store).
+- `telegram/inline_handlers.py` — InlineQueryHandler با thread=`inline-{user_id}`، نتیجهٔ `InlineQueryResultArticle` و cache_time=0.
+- `telegram/tts_handlers.py` — `/tts` با انتخاب Mini/Lite و صدا (بدون Mini App)؛ `handlers.on_memory_text` برای `/memory → ➕`.
+- `scripts/watchdog.ps1` — هر ۶۰ ثانیه AgentTg/Cilla/Cloudflare را چک و restart می‌کند و URL تونل را با `update_miniapp_url.py` اصلاح می‌کند.
 
 ## Critical constraints
 
