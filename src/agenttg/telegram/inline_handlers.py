@@ -22,6 +22,7 @@ def _article(title: str, text: str, description: str = "") -> InlineQueryResultA
 
 async def on_inline_query(deps: Deps, query, bot) -> None:
     text = (query.query or "").strip()
+    logger.info("inline query from %s: %s", query.from_user.id, text[:120])
     if not is_admin(deps.settings, query.from_user.id):
         allowed, retry_after = deps.rate_limiter.check(query.from_user.id)
         if not allowed:
