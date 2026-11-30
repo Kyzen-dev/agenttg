@@ -34,7 +34,6 @@ async def test_tts_command_and_model_selection(settings, monkeypatch):
     monkeypatch.setattr("agenttg.telegram.tts_handlers.CillaVoiceClient", FakeCilla)
     monkeypatch.setattr("agenttg.telegram.tts_handlers.wav_to_ogg", lambda wav: _ogg())
     deps = make_deps(settings)
-    bot = FakeBot()
 
     class VoiceBot(FakeBot):
         async def send_voice(self, chat_id, voice, caption=None, **kw):
