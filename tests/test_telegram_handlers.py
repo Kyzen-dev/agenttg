@@ -221,6 +221,7 @@ async def test_forget_callback_fits_telegram_limit(settings):
     key = await deps.memory.remember(111, "یک فکت فارسی نسبتاً بلند برای تست اندازهٔ کال‌بک")
     facts = await deps.memory.list_facts(111)
     kb = memory_keyboard(facts)
-    cb = kb.inline_keyboard[0][0].callback_data
+    forget_button = next(b for row in kb.inline_keyboard for b in row if b.callback_data.startswith("forget:"))
+    cb = forget_button.callback_data
     assert len(cb.encode()) <= 64
     assert cb == f"forget:{key}"
