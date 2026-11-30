@@ -140,3 +140,13 @@ async def test_failed_sensitive_action_writes_failed_audit(settings, tmp_path):
 
     rows = await AuditLog(str(tmp_path / "actions.db")).recent(1)
     assert rows[0]["result"] == "failed"
+
+
+async def test_send_poll_executes_in_current_chat(settings, tmp_path):
+    mcp, bot = await _server(settings, tmp_path)
+    async with Client(mcp) as client:
+        result = await client.call_tool(
+            "send_poll",
+            {"chat_id": -100123, "question": "جلسه کی باشد؟", "options": ["شنبه", "یکشنبه"], "requester_id": 111},
+        )
+        assert "📊" in result.data

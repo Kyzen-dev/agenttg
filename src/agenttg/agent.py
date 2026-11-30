@@ -43,9 +43,16 @@ class MemoryInjectionMiddleware(AgentMiddleware):
     async def awrap_model_call(self, request, handler):
         user_id = request.runtime.context.get("user_id", 0) if request.runtime else 0
         memories = await self._memory.injection_text(user_id)
-        request = request.override(
-            system_message=SystemMessage(content=build_system_prompt(self._persona, memories, now_text()))
-        )
+        prompt = build_system_prompt(self._persona, memories, now_text())
+        context = request.runtime.context if request.runtime else {}
+        chat_id = context.get("chat_id")
+        if chat_id is not None:
+            prompt += (
+                f"\n\nاطلاعات جلسه: chat_id={chat_id}، user_id={user_id}. "
+                "برای ابزارهای telegram-actions همیشه requester_chat_id را برابر chat_id جلسه و requester_id را برابر user_id جلسه قرار بده؛ "
+                "اگر یکی از آن‌ها صفر یا ناشناخته بود، قبل از اجرای اکشن حساس از کاربر بپرس."
+            )
+        request = request.override(system_message=SystemMessage(content=prompt))
         return await handler(request)
 
 

@@ -23,6 +23,7 @@ def _build_one(spec: str, settings: Settings) -> BaseChatModel:
             base_url=settings.models.base_url,
             api_key=api_key or "local-no-key",  # سرورهای لوکال بدون کلید
             max_retries=2,
+            use_responses_api=False,  # Hyper/OpenAI-compatible streaming با chat/completions پایدارتر است
         )
     try:
         return init_chat_model(spec, max_retries=2)

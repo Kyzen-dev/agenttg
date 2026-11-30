@@ -114,3 +114,17 @@ async def test_remember_tool_saves_fact(settings):
 
 def test_thread_id_for():
     assert thread_id_for(12345) == "chat-12345"
+
+
+async def test_group_chat_id_injected_into_system_prompt(settings):
+    model = ScriptedChatModel(responses=[AIMessage(content="باشه")])
+    graph = await build_graph(settings, InMemorySaver(), InMemoryStore(), model=model, utility_model=model)
+    await graph.ainvoke(
+        {"messages": [HumanMessage("یک نظرسنجی بساز")]} ,
+        config={"configurable": {"thread_id": "chat--100123"}},
+        context={"user_id": 111, "chat_id": -100123},
+    )
+    system = model.received[0][0]
+    assert "chat_id=-100123" in system.content
+    assert "requester_chat_id" in system.content
+    assert "requester_id" in system.content
