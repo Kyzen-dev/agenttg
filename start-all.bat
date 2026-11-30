@@ -16,6 +16,9 @@ timeout /t 5 /nobreak >nul
 echo Starting Cloudflare HTTPS tunnel...
 start "AgentTg Cloudflare Tunnel" cmd /k "cd /d C:\Users\g\Documents\AgentTg && cloudflared tunnel --url http://127.0.0.1:8766 --no-autoupdate"
 
+echo Starting self-healing watchdog...
+start "AgentTg Watchdog" powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Users\g\Documents\AgentTg\scripts\watchdog.ps1"
+
 echo.
 echo Services started. Keep these three windows OPEN while testing.
 echo IMPORTANT: If Cloudflare gives a NEW URL, update webapp.public_url in config.yaml
