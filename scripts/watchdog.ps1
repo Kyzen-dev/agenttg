@@ -1,4 +1,5 @@
 # AgentTg watchdog — self-healing for AgentTg, Cilla and the Cloudflare quick tunnel.
+# Quick tunnel URL example: https://example.trycloudflare.com
 $ErrorActionPreference = "SilentlyContinue"
 $root = "C:\Users\g\Documents\AgentTg"
 $cilla = "C:\Users\g\Documents\cilla-persian-tts"
