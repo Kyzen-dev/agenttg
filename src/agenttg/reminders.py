@@ -1,6 +1,7 @@
 """Persistent reminders: SQLite store + due scheduler."""
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from dataclasses import dataclass
@@ -123,3 +124,10 @@ class ReminderScheduler:
             except Exception as exc:
                 logger.warning("reminder %s send failed: %s", reminder.id, exc)
         return sent
+
+
+async def reminder_scheduler_loop(store: ReminderStore, bot, interval: float = 30) -> None:
+    scheduler = ReminderScheduler(store, bot)
+    while True:
+        await scheduler.tick()
+        await asyncio.sleep(interval)

@@ -14,6 +14,7 @@ from telegram.ext import (
     filters,
 )
 
+from agenttg.briefing import send_briefing
 from agenttg.config import Settings
 from agenttg.telegram import handlers as h
 from agenttg.telegram.auth import AuthMiddleware, is_admin
@@ -87,6 +88,14 @@ async def _cmd_reminders(update, context):
     deps = context.bot_data["deps"]
     text, markup = await on_reminders(deps, update.effective_user.id, context.bot)
     await update.message.reply_text(text, reply_markup=markup)
+
+
+async def _cmd_briefing(update, context):
+    deps = context.bot_data["deps"]
+    if context.args and context.args[0] == "now":
+        await send_briefing(deps, update.effective_user.id, context.bot)
+    else:
+        await update.message.reply_text("برای دریافت Briefing فوری: /briefing now — روزانه ساعت ۹:۰۰ تهران ارسال می‌شود.")
 
 
 async def _cmd_settings(update, context):
@@ -300,6 +309,7 @@ def build_application(settings: Settings, deps) -> Application:
     app.add_handler(CommandHandler("new", _cmd_new))
     app.add_handler(CommandHandler("memory", _cmd_memory))
     app.add_handler(CommandHandler("reminders", _cmd_reminders))
+    app.add_handler(CommandHandler("briefing", _cmd_briefing))
     app.add_handler(CommandHandler("settings", _cmd_settings))
     app.add_handler(CommandHandler("help", _cmd_help))
     app.add_handler(CommandHandler("status", _cmd_status))
