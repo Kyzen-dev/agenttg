@@ -18,6 +18,7 @@ from agenttg.config import Settings
 from agenttg.telegram import handlers as h
 from agenttg.telegram.auth import AuthMiddleware, is_admin
 from agenttg.telegram.keyboards import back_row, settings_keyboard, start_keyboard
+from agenttg.telegram.reminder_handlers import on_cancel_reminder, on_reminders
 from agenttg.telegram_actions.approvals import ApprovalManager
 from agenttg.telegram_actions.audit import AuditLog
 from agenttg.telegram_actions.journal import MessageJournal
@@ -79,6 +80,12 @@ async def _cmd_new(update, context):
 async def _cmd_memory(update, context):
     deps = context.bot_data["deps"]
     text, markup = await h.on_memory_view(deps, update.effective_user.id)
+    await update.message.reply_text(text, reply_markup=markup)
+
+
+async def _cmd_reminders(update, context):
+    deps = context.bot_data["deps"]
+    text, markup = await on_reminders(deps, update.effective_user.id, context.bot)
     await update.message.reply_text(text, reply_markup=markup)
 
 
@@ -246,6 +253,15 @@ async def _on_callback(update, context):
         last = deps.user_state.get(chat_id, {}).get("last_failed_text")
         if last:
             await h.on_text(deps, chat_id, uid, last, context.bot)
+    elif data.startswith("cancel_reminder:"):
+        reminder_id = int(data.split(":", 1)[1])
+        ok = await on_cancel_reminder(deps, reminder_id, uid)
+        if ok:
+            await query.answer("🗑 یادآور حذف شد")
+        else:
+            await query.answer("این یادآور پیدا نشد", show_alert=True)
+        text, markup = await on_reminders(deps, uid, context.bot)
+        await _safe_edit(query, text, reply_markup=markup)
     elif data == "stop:gen":
         deps.user_state.setdefault(chat_id, {})["stop"] = True
     elif data.startswith(("approve:", "deny:")):
@@ -283,6 +299,7 @@ def build_application(settings: Settings, deps) -> Application:
     app.add_handler(CommandHandler("start", _cmd_start))
     app.add_handler(CommandHandler("new", _cmd_new))
     app.add_handler(CommandHandler("memory", _cmd_memory))
+    app.add_handler(CommandHandler("reminders", _cmd_reminders))
     app.add_handler(CommandHandler("settings", _cmd_settings))
     app.add_handler(CommandHandler("help", _cmd_help))
     app.add_handler(CommandHandler("status", _cmd_status))

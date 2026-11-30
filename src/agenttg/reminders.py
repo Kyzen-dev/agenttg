@@ -10,6 +10,11 @@ import aiosqlite
 
 logger = logging.getLogger(__name__)
 
+
+def reminders_db_path(settings) -> Path:
+    return Path(settings.db.sqlite_path).parent / "reminders.db"
+
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS reminders (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -63,7 +63,7 @@ async def on_text(deps: Deps, chat_id: int, user_id: int, text: str, bot, stream
         if stream_text:
             await streamer.start(reply_markup=stop_keyboard())
         config = {"configurable": {"thread_id": current_thread(deps, chat_id)}}
-        context = {"user_id": user_id}
+        context = {"user_id": user_id, "chat_id": chat_id, "reminder_store": deps.reminders}
         final_text = ""
         in_tool_phase = False
         try:

@@ -16,12 +16,16 @@ from agenttg.memory import MemoryStore
 from agenttg.models_registry import build_main_model, build_utility_model
 from agenttg.prompts import build_system_prompt
 from agenttg.rate_limit import RateLimiter
+from agenttg.reminders import ReminderStore, reminders_db_path
 from agenttg.tools import build_core_tools
 from agenttg.tools.datetime_tool import current_datetime_tool
 
 
 class AgentContext(TypedDict):
     user_id: int
+    chat_id: int
+    user_name: str
+    reminder_store: object
 
 
 def now_text() -> str:
@@ -58,6 +62,8 @@ async def build_graph(
     model = model or build_main_model(settings)
     utility = utility_model or build_utility_model(settings)
     memory = MemoryStore(store)
+    reminder_store = ReminderStore(reminders_db_path(settings))
+    await reminder_store.setup()
     middleware = [
         SummarizationMiddleware(
             model=utility,
@@ -68,7 +74,7 @@ async def build_graph(
     ]
     return create_agent(
         model=model,
-        tools=build_core_tools(settings) + await load_mcp_tools(settings.mcp_servers),
+        tools=build_core_tools(settings, reminder_store) + await load_mcp_tools(settings.mcp_servers),
         middleware=middleware,
         checkpointer=checkpointer,
         store=store,
@@ -83,6 +89,7 @@ class Deps:
     memory: MemoryStore
     checkpointer: Any
     store: BaseStore
+    reminders: ReminderStore | None = None
     user_state: dict[int, dict[str, Any]] = field(default_factory=dict)
     resources: list[Any] = field(default_factory=list)  # context managerهای باز (برای بستن در shutdown)
     chat_locks: dict[int, asyncio.Lock] = field(default_factory=dict)

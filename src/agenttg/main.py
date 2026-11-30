@@ -11,6 +11,7 @@ from langgraph.store.sqlite import AsyncSqliteStore
 from agenttg.agent import Deps, build_graph
 from agenttg.config import Settings, load_env_file, load_settings
 from agenttg.memory import MemoryStore
+from agenttg.reminders import ReminderStore, reminders_db_path
 from agenttg.telegram.app import build_application
 
 
@@ -30,6 +31,7 @@ async def build_deps(settings: Settings) -> Deps:
         memory=MemoryStore(store),
         checkpointer=checkpointer,
         store=store,
+        reminders=ReminderStore(reminders_db_path(settings)),
         resources=[saver_cm, store_cm],
     )
 
