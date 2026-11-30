@@ -46,7 +46,7 @@ mcp_servers:
 ## تست و lint
 
 ```powershell
-uv run python -m pytest tests/ -q     # ۱۴۶ تست آفلاین
+uv run python -m pytest tests/ -q     # ۱۴۷ تست آفلاین
 ruff check .
 ```
 
