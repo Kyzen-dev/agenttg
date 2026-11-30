@@ -8,3 +8,4 @@ Task 5: complete (..8c5d1bc, tests: tests/test_bot_control.py → 4/4)
 Task 6: complete (..3c9da57, tests: tests/test_watchdog_script.py → 2/2)
 Task 6 fix: watchdog tests green (0ede9c2)
 Task 7: complete (..d2c99b8, tests: tests/test_daily_assistant_smoke.py → 1/1, full suite green)
+Final review: self-review (subagent unavailable). Fixed inline rate-limit and length cap. Deferred: public-user briefing subscription, watchdog live validation, /new persistence.

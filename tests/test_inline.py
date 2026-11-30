@@ -47,7 +47,8 @@ async def test_inline_valid_query_returns_answer(settings):
     assert cache == 0
 
 
-async def test_inline_error_returns_persian_message(settings):    deps = make_deps(settings, graph=InlineGraph(error=RuntimeError("down")))
+async def test_inline_error_returns_persian_message(settings):
+    deps = make_deps(settings, graph=InlineGraph(error=RuntimeError("down")))
     bot = InlineBot()
     await on_inline_query(deps, _query("تست"), bot)
     _, results, _ = bot.answered
