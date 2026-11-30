@@ -118,3 +118,22 @@ def test_tts_rejects_non_persian_text(client):
     r = c.post("/api/webapp/tts", json={"text": "hello world only english"}, headers=headers)
     assert r.status_code == 400
     assert "فارسی" in r.json()["detail"]
+
+
+def test_voice_history_endpoint(client, monkeypatch):
+    c, deps = client
+
+    class FakeCilla:
+        def __init__(self, base_url):
+            pass
+
+        async def history(self, limit=30):
+            return [{"filename": "speech_test.wav", "duration": 3.3, "size_kb": 154.7, "created": "2026-11-26"}]
+
+    monkeypatch.setattr("agenttg.webapp.api.CillaVoiceClient", FakeCilla)
+    headers = {"X-Telegram-Init-Data": make_init_data(user_id=111, token="123:ABC")}
+    r = c.get("/api/webapp/voice-history", headers=headers)
+    assert r.status_code == 200
+    item = r.json()[0]
+    assert item["filename"] == "speech_test.wav"
+    assert item["play_url"].endswith("/api/outputs/speech_test.wav")

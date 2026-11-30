@@ -21,7 +21,8 @@
 | 🌅 Briefing | `/briefing now` + ارسال روزانه ۹:۰۰ تهران: کارهای امروز و اخبار AI با منبع |
 | 💬 Inline Mode | `@FjAgentbot سؤال` در Saved Messages یا هر چت — بدون باز کردن ربات |
 | 🎛 کنترل بدون Mini App | `/memory` افزودن/جستجو/حذف، `/tts` با Mini/Lite و انتخاب صدا، `/voices` |
-| 🩺 پایداری | `scripts/watchdog.ps1` برای restart خودکار AgentTg/Cilla/Cloudflare و اصلاح URL تونل |
+| 🩺 پایداری | `scripts/watchdog.ps1` برای restart خودکار AgentTg/Cilla/Cloudflare و `restart-all.bat` برای ری‌استارت دستی |
+| 🕘 تاریخچه صدا | `/history` و صفحهٔ آرشیو Mini App با زمان، مدت، حجم و پخش هر فایل |
 
 ## راه‌اندازی سریع (ویندوز)
 
@@ -46,7 +47,7 @@ mcp_servers:
 ## تست و lint
 
 ```powershell
-uv run python -m pytest tests/ -q     # ۱۴۷ تست آفلاین
+uv run python -m pytest tests/ -q     # ۱۵۲ تست آفلاین
 ruff check .
 ```
 

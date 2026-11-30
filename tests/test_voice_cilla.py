@@ -47,3 +47,16 @@ async def test_status(respx_mock):
     )
     client = CillaVoiceClient(BASE)
     assert (await client.status())["stt_available"] is True
+
+
+async def test_history(respx_mock):
+    respx_mock.get(f"{BASE}/api/history").mock(
+        return_value=httpx.Response(
+            200,
+            json=[{"filename": "speech_test.wav", "duration": 3.3, "size_kb": 154.7, "created": "2026-11-26T09:58:16"}],
+        )
+    )
+    client = CillaVoiceClient(BASE)
+    rows = await client.history(5)
+    assert rows[0]["filename"] == "speech_test.wav"
+    assert rows[0]["duration"] == 3.3

@@ -19,6 +19,7 @@ from agenttg.briefing import send_briefing
 from agenttg.config import Settings
 from agenttg.telegram import handlers as h
 from agenttg.telegram.auth import AuthMiddleware, is_admin
+from agenttg.telegram.history_handlers import on_history
 from agenttg.telegram.inline_handlers import on_inline_query
 from agenttg.telegram.keyboards import back_row, settings_keyboard, start_keyboard
 from agenttg.telegram.reminder_handlers import on_cancel_reminder, on_reminders
@@ -117,6 +118,10 @@ async def _cmd_voices(update, context):
         for filename, label in VOICES
     ]
     await update.message.reply_text("صدای پیش‌فرض را انتخاب کن:", reply_markup=InlineKeyboardMarkup(buttons))
+
+
+async def _cmd_history(update, context):
+    await on_history(context.bot_data["deps"], update.effective_chat.id, context.bot)
 
 
 async def _cmd_settings(update, context):
@@ -260,6 +265,26 @@ async def _on_callback(update, context):
             "برای شروع صوتی، یک ویس کوتاه بفرست.",
             reply_markup=InlineKeyboardMarkup([back_row()]),
         )
+    elif data == "nav:research":
+        await _safe_edit(
+            query,
+            "🔍 برای تحقیق، فقط موضوع را بفرست. مثال‌ها:\n"
+            "• آخرین خبرهای AI رو با منبع بگو\n"
+            "• تفاوت LangGraph و PydanticAI رو مقایسه کن\n"
+            "• این لینک رو خلاصه کن: https://example.com",
+            reply_markup=InlineKeyboardMarkup([back_row()]),
+        )
+    elif data == "nav:reminders":
+        text, markup = await on_reminders(deps, uid, context.bot)
+        await _safe_edit(query, text, reply_markup=markup)
+    elif data == "nav:briefing":
+        await send_briefing(deps, uid, context.bot)
+    elif data == "nav:tts":
+        await _safe_edit(
+            query,
+            "🎙 برای تولید صدا: /tts متن فارسی را بفرست.\nبرای ویس به متن: /voice auto و سپس ویس بفرست.",
+            reply_markup=InlineKeyboardMarkup([back_row()]),
+        )
     elif data == "nav:settings":
         await _safe_edit(query, 
             h.settings_text(),
@@ -364,6 +389,7 @@ def build_application(settings: Settings, deps) -> Application:
     app.add_handler(CommandHandler("voice", _cmd_voice))
     app.add_handler(CommandHandler("tts", _cmd_tts))
     app.add_handler(CommandHandler("voices", _cmd_voices))
+    app.add_handler(CommandHandler("history", _cmd_history))
     app.add_handler(InlineQueryHandler(_on_inline_query))
     app.add_handler(CallbackQueryHandler(_on_callback))
     app.add_handler(MessageHandler(filters.VOICE | filters.AUDIO, _on_voice))

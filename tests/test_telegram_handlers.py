@@ -118,7 +118,7 @@ async def test_model_set_invalid_spec_returns_persian_error(settings):
 
 def test_keyboards():
     kb = start_keyboard()
-    assert len(kb.inline_keyboard) == 3  # گفتگو + پنل/تنظیمات + حافظه/راهنما
+    assert len(kb.inline_keyboard) == 5  # گفتگو + پنل/تنظیمات + حافظه/صدا + یادآور/Briefing + تحقیق/راهنما
     sk = settings_keyboard("auto", is_admin=True)
     labels = [b.text for row in sk.inline_keyboard for b in row]
     assert any("✓" in lbl for lbl in labels)

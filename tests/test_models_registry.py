@@ -76,3 +76,14 @@ def test_openai_compatible_has_native_retries(tmp_path, monkeypatch):
     s.models.utility = "openai-compatible:qwen"
     model = build_utility_model(s)
     assert model.max_retries == 2
+
+
+def test_numes_prefix_uses_numes_url_and_key(tmp_path, monkeypatch):
+    monkeypatch.setenv("NUMES_API_KEY", "sk-numes-test")
+    s = _settings(tmp_path, monkeypatch, main="numes:z-ai/glm-5.3-flash:free")
+    s.models.numes_base_url = "https://api.numes.ai/api/v1"
+    model = build_main_model(s)
+    main = model.runnable
+    assert isinstance(main, ChatOpenAI)
+    assert main.openai_api_base == "https://api.numes.ai/api/v1"
+    assert main.model_name == "z-ai/glm-5.3-flash:free"

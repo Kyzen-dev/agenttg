@@ -39,6 +39,7 @@ function navigate(page) {
     b.setAttribute("aria-selected", String(active));
   });
   if (page === "memories") loadMemories();
+  if (page === "history") loadHistory();
   if (page === "home") loadHome();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
@@ -176,6 +177,32 @@ $("#tts-generate").addEventListener("click", async () => {
     button.textContent = "تولید و پخش صدا ♪";
   }
 });
+
+/* ---------- Voice history ---------- */
+async function loadHistory() {
+  const list = $("#history-list");
+  try {
+    const rows = await api("/api/webapp/voice-history");
+    $("#history-count").textContent = String(rows.length).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[d]);
+    $("#history-empty").hidden = rows.length !== 0;
+    list.replaceChildren();
+    rows.forEach((row) => {
+      const card = el("div", "card history-card");
+      card.append(
+        el("div", "file-name", row.filename),
+        el("div", "meta", `${row.created} · ${row.duration.toFixed(1)} ثانیه · ${Math.round(row.size_kb)}KB`),
+      );
+      const audio = el("audio");
+      audio.controls = true;
+      audio.preload = "none";
+      audio.src = row.play_url;
+      card.append(audio);
+      list.append(card);
+    });
+  } catch (e) {
+    list.replaceChildren(el("p", "hint", e.message));
+  }
+}
 
 /* ---------- Settings ---------- */
 function renderSettings() {

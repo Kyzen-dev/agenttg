@@ -128,6 +128,24 @@ def create_webapp(deps: Deps) -> FastAPI:
         ok = await deps.memory.forget_by_id(user["id"], key)
         return {"ok": ok}
 
+    @app.get("/api/webapp/voice-history")
+    async def voice_history(user: dict = Depends(current_user)):
+        try:
+            rows = await CillaVoiceClient(deps.settings.voice.cilla_base_url).history(30)
+        except VoiceUnavailableError as exc:
+            raise HTTPException(status_code=503, detail="سرویس صوتی در دسترس نیست") from exc
+        base = deps.settings.voice.cilla_base_url.rstrip("/")
+        return [
+            {
+                "filename": row["filename"],
+                "created": row.get("created", ""),
+                "duration": row.get("duration", 0),
+                "size_kb": row.get("size_kb", 0),
+                "play_url": f"{base}/api/outputs/{row['filename']}",
+            }
+            for row in rows
+        ]
+
     @app.get("/api/webapp/dashboard")
     async def dashboard(user: dict = Depends(current_user)):
         if not is_admin(deps.settings, user["id"]):

@@ -155,6 +155,11 @@ textarea:focus, select:focus, input[type="search"]:focus { border-color: var(--c
 .details-list dd { font-weight: 650; font-size: 13px; text-align: left; overflow-wrap: anywhere; }
 #settings-save { margin-top: 16px; width: 100%; }
 
+.history-card { display: grid; grid-template-columns: 1fr; gap: 8px; margin-bottom: 12px; }
+.history-card .file-name { font-size: 12px; font-weight: 700; direction: ltr; text-align: right; overflow-wrap: anywhere; }
+.history-card .meta { color: var(--muted); font-size: 11px; }
+.history-card audio { width: 100%; height: 38px; }
+
 .bottom-nav {
   position: fixed; z-index: 20; bottom: 12px; left: 12px; right: 12px;
   display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 7px;

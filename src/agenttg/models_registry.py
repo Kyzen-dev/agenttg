@@ -13,6 +13,15 @@ from agenttg.config import ConfigError, Settings
 def _build_one(spec: str, settings: Settings) -> BaseChatModel:
     if ":" not in spec:
         raise ConfigError(f"فرمت مدل نامعتبر است (provider:model لازم است): {spec}")
+    if spec.startswith("numes:"):
+        api_key = os.environ.get("NUMES_API_KEY")
+        return ChatOpenAI(
+            model=spec.split(":", 1)[1],
+            base_url=settings.models.numes_base_url,
+            api_key=api_key or "local-no-key",
+            max_retries=2,
+            use_responses_api=False,
+        )
     if spec.startswith("openai-compatible:"):
         if not settings.models.base_url:
             raise ConfigError("برای openai-compatible مقدار models.base_url لازم است")
@@ -35,7 +44,7 @@ def build_main_model(settings: Settings) -> BaseChatModel:
     main = _build_one(settings.models.main, settings)
     fallbacks = [_build_one(f, settings) for f in settings.models.fallbacks]
     if fallbacks:
-        return main.with_fallbacks(fallbacks)
+        return main.with_fallbacks(fallbacks, exceptions_to_handle=(Exception,))
     return main
 
 

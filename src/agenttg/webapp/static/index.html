@@ -20,6 +20,7 @@
         <button class="nav-item active" data-page="home" aria-selected="true"><span>⌂</span> خانه</button>
         <button class="nav-item" data-page="memories" aria-selected="false"><span>◉</span> حافظه</button>
         <button class="nav-item" data-page="voice" aria-selected="false"><span>♪</span> صدا</button>
+        <button class="nav-item" data-page="history" aria-selected="false"><span>🕘</span> تاریخچه</button>
         <button class="nav-item" data-page="settings" aria-selected="false"><span>⚙</span> تنظیمات</button>
       </nav>
       <div class="rail-foot">فارسی، امن، شخصی</div>
@@ -137,6 +138,20 @@
           <p class="quiet-note">تولید روی CPU محلی انجام می‌شود؛ چند ثانیه صبر لازم است.</p>
         </section>
 
+        <!-- 🕘 تاریخچه صدا -->
+        <section id="page-history" class="page" aria-labelledby="history-title" hidden>
+          <div class="page-heading">
+            <div><p class="eyebrow">آرشیو تولید صدا</p><h1 id="history-title">صداهای تولیدشده.</h1></div>
+            <span class="count-badge" id="history-count">۰</span>
+          </div>
+          <div id="history-list" class="history-list" aria-live="polite"></div>
+          <div id="history-empty" class="empty" hidden>
+            <span class="empty-glyph" aria-hidden="true">🕘</span>
+            <h2>هنوز صدایی نساخته‌ای.</h2>
+            <p>از صفحهٔ صدا، اولین فایلت را بساز تا اینجا بتوانی همه را بشنوی.</p>
+          </div>
+        </section>
+
         <!-- ⚙️ تنظیمات -->
         <section id="page-settings" class="page" aria-labelledby="settings-title" hidden>
           <div class="page-heading">
@@ -170,6 +185,7 @@
       <button class="nav-item active" data-page="home" aria-selected="true"><span>⌂</span><small>خانه</small></button>
       <button class="nav-item" data-page="memories" aria-selected="false"><span>◉</span><small>حافظه</small></button>
       <button class="nav-item" data-page="voice" aria-selected="false"><span>♪</span><small>صدا</small></button>
+      <button class="nav-item" data-page="history" aria-selected="false"><span>🕘</span><small>تاریخچه</small></button>
       <button class="nav-item" data-page="settings" aria-selected="false"><span>⚙</span><small>تنظیمات</small></button>
     </nav>
   </div>

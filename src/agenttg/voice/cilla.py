@@ -42,3 +42,12 @@ class CillaVoiceClient:
             resp = await client.get(f"{self._base}/api/status")
             resp.raise_for_status()
             return resp.json()
+
+    async def history(self, limit: int = 30) -> list[dict]:
+        try:
+            async with self._client_factory(timeout=15) as client:
+                resp = await client.get(f"{self._base}/api/history", params={"limit": limit})
+                resp.raise_for_status()
+                return resp.json()
+        except Exception as exc:
+            raise VoiceUnavailableError(str(exc)) from exc
