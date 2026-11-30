@@ -6,6 +6,7 @@ import logging
 from telegram import InlineQueryResultArticle, InputTextMessageContent
 
 from agenttg.agent import Deps
+from agenttg.telegram.auth import is_admin
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +22,15 @@ def _article(title: str, text: str, description: str = "") -> InlineQueryResultA
 
 async def on_inline_query(deps: Deps, query, bot) -> None:
     text = (query.query or "").strip()
+    if not is_admin(deps.settings, query.from_user.id):
+        allowed, retry_after = deps.rate_limiter.check(query.from_user.id)
+        if not allowed:
+            await bot.answer_inline_query(
+                query.id,
+                [_article("کمی آرام‌تر", f"⏳ لطفاً {retry_after} ثانیه بعد دوباره تلاش کن.")],
+                cache_time=0,
+            )
+            return
     if not text:
         await bot.answer_inline_query(
             query.id,
@@ -45,6 +55,8 @@ async def on_inline_query(deps: Deps, query, bot) -> None:
         answer = result["messages"][-1].content
         if isinstance(answer, list):
             answer = "".join(b.get("text", "") for b in answer if isinstance(b, dict))
+        if len(answer) > 3500:
+            answer = answer[:3500] + "…"
         await bot.answer_inline_query(query.id, [_article("پاسخ دستیار", answer)], cache_time=0)
     except Exception as exc:
         logger.warning("inline query failed: %s", exc)

@@ -47,9 +47,29 @@ async def test_inline_valid_query_returns_answer(settings):
     assert cache == 0
 
 
-async def test_inline_error_returns_persian_message(settings):
-    deps = make_deps(settings, graph=InlineGraph(error=RuntimeError("down")))
+async def test_inline_error_returns_persian_message(settings):    deps = make_deps(settings, graph=InlineGraph(error=RuntimeError("down")))
     bot = InlineBot()
     await on_inline_query(deps, _query("تست"), bot)
     _, results, _ = bot.answered
     assert "⚠️" in results[0].input_message_content.message_text
+
+
+async def test_inline_rate_limit_and_long_answer(settings):
+    deps = make_deps(settings)
+    deps.user_state[222] = {}
+    for _ in range(8):
+        deps.rate_limiter.check(222)
+    bot = InlineBot()
+    await on_inline_query(deps, _query("تست", user_id=222), bot)
+    _, results, _ = bot.answered
+    assert "آرام" in results[0].title
+
+    class LongGraph(InlineGraph):
+        async def ainvoke(self, input, config=None, context=None):
+            return {"messages": [SimpleNamespace(content="الف" * 4000)]}
+
+    deps2 = make_deps(settings, graph=LongGraph())
+    bot2 = InlineBot()
+    await on_inline_query(deps2, _query("تست"), bot2)
+    _, results2, _ = bot2.answered
+    assert len(results2[0].input_message_content.message_text) <= 3501
