@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 
-from telegram import BotCommand, BotCommandScopeChat, InlineKeyboardMarkup, Update
+from telegram import BotCommand, BotCommandScopeChat, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.error import BadRequest
 from telegram.ext import (
     Application,
@@ -22,6 +22,7 @@ from agenttg.telegram.auth import AuthMiddleware, is_admin
 from agenttg.telegram.inline_handlers import on_inline_query
 from agenttg.telegram.keyboards import back_row, settings_keyboard, start_keyboard
 from agenttg.telegram.reminder_handlers import on_cancel_reminder, on_reminders
+from agenttg.telegram.tts_handlers import VOICES, on_tts, tts_model_keyboard
 from agenttg.telegram_actions.approvals import ApprovalManager
 from agenttg.telegram_actions.audit import AuditLog
 from agenttg.telegram_actions.journal import MessageJournal
@@ -98,6 +99,24 @@ async def _cmd_briefing(update, context):
         await send_briefing(deps, update.effective_user.id, context.bot)
     else:
         await update.message.reply_text("برای دریافت Briefing فوری: /briefing now — روزانه ساعت ۹:۰۰ تهران ارسال می‌شود.")
+
+
+async def _cmd_tts(update, context):
+    deps = context.bot_data["deps"]
+    text = " ".join(context.args or []).strip()
+    if not text:
+        await update.message.reply_text("برای تبدیل متن فارسی به گفتار: /tts سلام، این یک آزمایش است")
+        return
+    deps.user_state.setdefault(update.effective_user.id, {})["tts_text"] = text
+    await update.message.reply_text("مدل یا صدای گوینده را انتخاب کن:", reply_markup=tts_model_keyboard())
+
+
+async def _cmd_voices(update, context):
+    buttons = [
+        [InlineKeyboardButton(f"🎙 {label}", callback_data=f"set_voice_name:{filename}")]
+        for filename, label in VOICES
+    ]
+    await update.message.reply_text("صدای پیش‌فرض را انتخاب کن:", reply_markup=InlineKeyboardMarkup(buttons))
 
 
 async def _cmd_settings(update, context):
@@ -188,6 +207,10 @@ async def _on_text(update, context):
     deps = context.bot_data["deps"]
     message = update.message
     text = message.text or ""
+    pending = await h.on_memory_text(deps, update.effective_user.id, text)
+    if pending is not None:
+        await message.reply_text(pending)
+        return
     if update.effective_chat.type != "private":
         journal = context.bot_data.get("journal")
         if journal is not None:
@@ -273,7 +296,24 @@ async def _on_callback(update, context):
             await query.answer("این یادآور پیدا نشد", show_alert=True)
         text, markup = await on_reminders(deps, uid, context.bot)
         await _safe_edit(query, text, reply_markup=markup)
+    elif data == "mem:add":
+        deps.user_state.setdefault(uid, {})["awaiting_memory"] = True
+        await _safe_edit(query, "🧠 واقعیت جدید را بنویس تا در حافظه ذخیره کنم.", reply_markup=InlineKeyboardMarkup([back_row()]))
+    elif data.startswith("tts:model:") or data.startswith("tts:voice:"):
+        text = deps.user_state.get(uid, {}).get("tts_text")
+        if not text:
+            await query.answer("اول /tts متن را بفرست", show_alert=True)
+            return
+        if data.startswith("tts:model:"):
+            await on_tts(deps, uid, chat_id, text, data.rsplit(":", 1)[1], deps.settings.voice.voice, context.bot)
+        else:
+            await on_tts(deps, uid, chat_id, text, "mini", data.rsplit(":", 1)[1], context.bot)
+    elif data.startswith("set_voice_name:"):
+        filename = data.split(":", 1)[1]
+        deps.settings.voice.voice = filename
+        await query.edit_message_text(f"✅ صدای پیش‌فرض روی {filename} تنظیم شد.")
     elif data == "stop:gen":
+        deps.user_state.setdefault(chat_id, {})["stop"] = True
         deps.user_state.setdefault(chat_id, {})["stop"] = True
     elif data.startswith(("approve:", "deny:")):
         if not is_admin(deps.settings, uid):
@@ -322,6 +362,8 @@ def build_application(settings: Settings, deps) -> Application:
     app.add_handler(CommandHandler("audit", _cmd_audit))
     app.add_handler(CommandHandler("model", _cmd_model))
     app.add_handler(CommandHandler("voice", _cmd_voice))
+    app.add_handler(CommandHandler("tts", _cmd_tts))
+    app.add_handler(CommandHandler("voices", _cmd_voices))
     app.add_handler(InlineQueryHandler(_on_inline_query))
     app.add_handler(CallbackQueryHandler(_on_callback))
     app.add_handler(MessageHandler(filters.VOICE | filters.AUDIO, _on_voice))

@@ -48,8 +48,11 @@ def settings_keyboard(voice_mode: str, is_admin: bool = False) -> InlineKeyboard
 
 def memory_keyboard(facts: list[MemoryFact]) -> InlineKeyboardMarkup:
     rows = [
-        [InlineKeyboardButton(f"🗑 {f.text[:25]}", callback_data=f"forget:{f.key}")]
-        for f in facts[:10]
+        [InlineKeyboardButton("➕ افزودن حافظه", callback_data="mem:add")],
+        *[
+            [InlineKeyboardButton(f"🗑 {f.text[:25]}", callback_data=f"forget:{f.key}")]
+            for f in facts[:10]
+        ],
     ]
     rows.append(back_row())
     return InlineKeyboardMarkup(rows)

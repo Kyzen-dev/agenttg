@@ -36,6 +36,19 @@ HELP_TEXT = (
 )
 
 
+async def on_memory_text(deps: Deps, user_id: int, text: str) -> str | None:
+    """اگر کاربر در حالت افزودن حافظه است، این پیام را fact ذخیره کن؛ وگرنه None."""
+    state = deps.user_state.get(user_id, {})
+    if not state.get("awaiting_memory"):
+        return None
+    text = text.strip()
+    state.pop("awaiting_memory", None)
+    if not text:
+        return "متن خالی است. یک واقعیت بنویس تا ذخیره کنم."
+    await deps.memory.remember(user_id, text, "عمومی")
+    return f"✅ در حافظه ذخیره شد: {text}"
+
+
 def current_thread(deps: Deps, chat_id: int) -> str:
     suffix = deps.user_state.get(chat_id, {}).get("thread_suffix")
     base = thread_id_for(chat_id)

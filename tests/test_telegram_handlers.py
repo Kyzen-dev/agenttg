@@ -21,6 +21,9 @@ class FakeBot:
         self.edits.append((text, reply_markup))
         return SimpleNamespace(message_id=message_id or 1)
 
+    async def send_chat_action(self, chat_id, action, **kw):
+        return None
+
 
 class FakeGraph:
     def __init__(self, tokens=("سلام ", "دنیا"), error=None):
