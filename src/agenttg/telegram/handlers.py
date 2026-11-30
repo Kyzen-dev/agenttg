@@ -7,6 +7,7 @@ from uuid import uuid4
 from telegram import InlineKeyboardMarkup
 
 from agenttg.agent import Deps, build_graph, thread_id_for
+from agenttg.config import ConfigError
 from agenttg.streaming import ResponseStreamer
 from agenttg.telegram.auth import is_admin
 from agenttg.telegram.keyboards import (
@@ -45,20 +46,26 @@ def voice_mode_of(deps: Deps, user_id: int) -> str:
     return deps.user_state.get(user_id, {}).get("voice_mode", deps.settings.voice.mode)
 
 
-async def on_text(deps: Deps, chat_id: int, user_id: int, text: str, bot) -> str | None:
+async def on_text(deps: Deps, chat_id: int, user_id: int, text: str, bot, stream_text: bool = True) -> str | None:
+    lock = deps.lock_for(chat_id)
+    if lock.locked():
+        await bot.send_message(chat_id, "⏳ پاسخ پیام قبلی در حال آماده شدن است. لطفاً چند لحظه صبر کن.")
+        return None
     if not is_admin(deps.settings, user_id):
         allowed, retry_after = deps.rate_limiter.check(user_id)
         if not allowed:
             await bot.send_message(chat_id, f"⏳ کمی آرام‌تر! لطفاً {retry_after} ثانیه بعد دوباره بفرست.")
             return None
-    async with deps.lock_for(chat_id):
+    async with lock:
         state = deps.user_state.setdefault(chat_id, {})
         state["stop"] = False
         streamer = ResponseStreamer(bot, chat_id)
-        await streamer.start(reply_markup=stop_keyboard())
+        if stream_text:
+            await streamer.start(reply_markup=stop_keyboard())
         config = {"configurable": {"thread_id": current_thread(deps, chat_id)}}
         context = {"user_id": user_id}
         final_text = ""
+        in_tool_phase = False
         try:
             async for token, meta in deps.graph.astream(
                 {"messages": [("user", text)]}, config=config, context=context, stream_mode="messages"
@@ -66,18 +73,30 @@ async def on_text(deps: Deps, chat_id: int, user_id: int, text: str, bot) -> str
                 if state.get("stop"):
                     await streamer.cancel()
                     return None
-                if meta.get("langgraph_node") != "model":
+                node = meta.get("langgraph_node")
+                if node == "tools":
+                    in_tool_phase = True
+                    if stream_text:
+                        await streamer.update("🔍 در حال استفاده از ابزارها…", force=True)
+                    continue
+                if node != "model":
                     continue  # خروجی middlewareها (مثل خلاصه‌سازی) به کاربر نمی‌رسد
+                if in_tool_phase:
+                    final_text = ""  # فقط نوبت پاسخ نهایی مدل؛ متن قبل از tool-call حذف می‌شود
+                    in_tool_phase = False
                 content = getattr(token, "content", "")
                 if isinstance(content, list):
                     content = "".join(b.get("text", "") for b in content if isinstance(b, dict))
                 if content:
                     final_text += content
-                    await streamer.update(final_text)
+                    if stream_text:
+                        await streamer.update(final_text)
             if not final_text:
                 graph_state = await deps.graph.aget_state(config)
                 final_text = graph_state.values["messages"][-1].content
-            await streamer.finish(final_text)
+            if stream_text:
+                await streamer.finish(final_text)
+            state.pop("last_failed_text", None)
             return final_text
         except Exception:
             logger.exception("agent invocation failed for chat %s", chat_id)
@@ -127,8 +146,12 @@ async def on_settings_toggle(deps: Deps, mode: str, user_id: int) -> bool:
 async def on_model_set(deps: Deps, model_spec: str, user_id: int) -> str:
     if not is_admin(deps.settings, user_id):
         return "⛔ فقط مالک می‌تواند مدل را عوض کند."
-    deps.settings.models.main = model_spec
-    deps.graph = await build_graph(deps.settings, deps.checkpointer, deps.store)
+    try:
+        async with deps.lock_for(user_id):
+            deps.settings.models.main = model_spec
+            deps.graph = await build_graph(deps.settings, deps.checkpointer, deps.store)
+    except ConfigError:
+        return "فرمت مدل نامعتبر است. نمونهٔ درست: openai:gpt-4o-mini یا openai-compatible:author/model"
     return f"🤖 مدل به «{model_spec}» تغییر کرد."
 
 

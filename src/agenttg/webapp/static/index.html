@@ -33,6 +33,11 @@
       </header>
 
       <main>
+        <div id="fatal" class="fatal-card" hidden role="alert">
+          <h2>پنل از داخل تلگرام باز شود</h2>
+          <p>برای امنیت داده‌ها، این پنل فقط با پیوند رسمی ربات باز می‌شود. در تلگرام به @FjAgentbot برو و دکمهٔ 🎛 پنل را بزن.</p>
+          <button type="button" id="fatal-retry" class="primary">تلاش دوباره</button>
+        </div>
         <!-- 🏠 خانه -->
         <section id="page-home" class="page active" aria-labelledby="home-title">
           <div class="hero">
@@ -111,9 +116,9 @@
             <textarea id="tts-text" rows="5" maxlength="600" placeholder="سلام! من دستیار شخصی تو هستم. امروز چه کاری برایت انجام دهم؟" required></textarea>
             <div class="field-group">
               <span class="field-label">مدل سنتز</span>
-              <div class="segmented" id="tts-model">
-                <button type="button" data-value="mini">Mini · سریع</button>
-                <button type="button" data-value="lite" class="selected">Lite · شفاف</button>
+              <div class="segmented" id="tts-model" role="radiogroup" aria-label="مدل سنتز">
+                <button type="button" data-value="mini" role="radio" aria-checked="false" aria-label="Mini سریع">Mini · سریع</button>
+                <button type="button" data-value="lite" class="selected" role="radio" aria-checked="true" aria-label="Lite شفاف">Lite · شفاف</button>
               </div>
             </div>
             <div class="field-group">
@@ -139,10 +144,10 @@
           </div>
           <div class="card">
             <h2>حالت پاسخ صوتی</h2>
-            <div class="segmented" id="voice-mode">
-              <button type="button" data-value="off">خاموش</button>
-              <button type="button" data-value="auto">خودکار</button>
-              <button type="button" data-value="on">همیشه</button>
+            <div class="segmented" id="voice-mode" role="radiogroup" aria-label="حالت پاسخ صوتی">
+              <button type="button" data-value="off" role="radio" aria-checked="false">خاموش</button>
+              <button type="button" data-value="auto" role="radio" aria-checked="false">خودکار</button>
+              <button type="button" data-value="on" role="radio" aria-checked="false">همیشه</button>
             </div>
             <p class="hint">در حالت خودکار، ویس می‌فرستی و پاسخ هم صوتی می‌آید.</p>
             <button class="primary" id="settings-save" type="button">ذخیره تغییرات</button>

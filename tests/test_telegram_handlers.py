@@ -107,6 +107,12 @@ async def test_model_set_admin_only(settings, monkeypatch):
     assert deps.settings.models.main == "openai:gpt-4o-mini"
 
 
+async def test_model_set_invalid_spec_returns_persian_error(settings):
+    deps = make_deps(settings)
+    result = await h.on_model_set(deps, "not-a-model", 111)
+    assert "نامعتبر" in result
+
+
 def test_keyboards():
     kb = start_keyboard()
     assert len(kb.inline_keyboard) == 3  # گفتگو + پنل/تنظیمات + حافظه/راهنما
@@ -115,6 +121,60 @@ def test_keyboards():
     assert any("✓" in lbl for lbl in labels)
     mk = memory_keyboard([])
     assert mk.inline_keyboard[-1][0].callback_data == "nav:start"
+
+
+async def test_multi_turn_tool_stream_shows_only_final_answer(settings):
+    """متن نوبت‌های میانی (قبل از tool-call) نباید به پاسخ نهایی بچسبد."""
+
+    class ToolGraph(FakeGraph):
+        async def astream(self, input, config=None, context=None, stream_mode=None):
+            yield SimpleNamespace(content="بگذار جستجو کنم…"), {"langgraph_node": "model"}
+            yield SimpleNamespace(content=None), {"langgraph_node": "tools"}
+            yield SimpleNamespace(content="پاسخ نهایی"), {"langgraph_node": "model"}
+
+    bot = FakeBot()
+    deps = make_deps(settings, graph=ToolGraph())
+    result = await h.on_text(deps, 1, 111, "خبر چیست؟", bot)
+    assert result == "پاسخ نهایی"
+    assert bot.edits[-1][0] == "پاسخ نهایی"
+    assert not any("جستجو کنم" in (t or "") for t, _ in bot.edits)
+
+
+async def test_tool_phase_shows_progress_feedback(settings):
+    class ToolGraph(FakeGraph):
+        async def astream(self, input, config=None, context=None, stream_mode=None):
+            yield SimpleNamespace(content=""), {"langgraph_node": "tools"}
+            yield SimpleNamespace(content="پاسخ"), {"langgraph_node": "model"}
+
+    bot = FakeBot()
+    deps = make_deps(settings, graph=ToolGraph())
+    await h.on_text(deps, 1, 111, "خبر چیست؟", bot)
+    assert any("🔍" in t for t, _ in bot.edits)
+
+
+async def test_second_message_while_busy_gets_notice(settings):
+    import asyncio
+
+    class SlowGraph(FakeGraph):
+        def __init__(self):
+            super().__init__()
+            self.gate = asyncio.Event()
+
+        async def astream(self, input, config=None, context=None, stream_mode=None):
+            self.calls.append((input, config, context))
+            await self.gate.wait()
+            yield SimpleNamespace(content="اول"), {"langgraph_node": "model"}
+
+    deps = make_deps(settings, graph=SlowGraph())
+    bot = FakeBot()
+    first = asyncio.create_task(h.on_text(deps, 1, 111, "پیام اول", bot))
+    await asyncio.sleep(0.05)
+    second = await asyncio.wait_for(h.on_text(deps, 1, 111, "پیام دوم", bot), timeout=2)
+    assert second is None
+    assert any("صبر" in t for _, t, _ in bot.sent)
+    deps.graph.gate.set()
+    assert await asyncio.wait_for(first, timeout=2) == "اول"
+    assert len(deps.graph.calls) == 1
 
 
 async def test_stream_filters_middleware_tokens(settings):

@@ -43,23 +43,45 @@ async def build_server(settings: Settings, bot=None, journal=None, audit=None, a
     await approvals.setup()
 
     mcp = FastMCP("telegram-actions")
-    admin_id = settings.bot.admin_ids[0] if settings.bot.admin_ids else 0
+    admin_ids = settings.bot.admin_ids
 
     async def _sensitive(action: str, params: dict, run) -> str:
-        approval_id = await approvals.request(action, params, admin_id)
-        if admin_id:
+        requester = int(params.get("requester_id", 0) or 0)
+        approval_id = await approvals.request(action, params, requester)
+        for admin_id in admin_ids:
             await bot.send_message(
                 admin_id,
-                f"⚠️ درخواست اکشن حساس از سمت agent:\n{action}\n{json.dumps(params, ensure_ascii=False)}",
+                "⚠️ درخواست اکشن حساس:\n"
+                f"{action}\n"
+                f"درخواست‌کننده: {requester}\n"
+                f"چت هدف: {params.get('chat_id', '')}\n"
+                f"{json.dumps(params, ensure_ascii=False)}",
                 reply_markup=approval_keyboard(approval_id),
             )
         approved = await approvals.wait(approval_id, timeout=120)
         if not approved:
-            await audit.record(admin_id, action, str(params.get("chat_id", "")), "denied_or_expired")
+            await audit.record(requester, action, str(params.get("chat_id", "")), "denied_or_expired")
             return "❌ اکشن رد شد یا منقضی شد."
-        result = await run()
-        await audit.record(admin_id, action, str(params.get("chat_id", "")), "done", approved_by=admin_id)
+        try:
+            result = await run()
+        except Exception as exc:
+            logger.warning("sensitive action %s failed: %s", action, exc)
+            await audit.record(requester, action, str(params.get("chat_id", "")), "failed")
+            return f"⚠️ اجرای اکشن با خطا مواجه شد ({type(exc).__name__}). دسترسی ربات و شناسهٔ هدف را بررسی کن."
+        await audit.record(requester, action, str(params.get("chat_id", "")), "done", approved_by=requester)
         return result
+
+    async def _messaging(action: str, chat_id: int, requester_id: int, requester_chat_id: int, run) -> str:
+        """ارسال به چت جاری آزاد است؛ چت دیگر/نامشخص = تأیید مالک."""
+        if chat_id == requester_chat_id and requester_chat_id != 0:
+            result = await run()
+            await audit.record(requester_id, action, str(chat_id), "done")
+            return result
+        return await _sensitive(
+            "send_to_other_chat",
+            {"chat_id": chat_id, "requester_id": requester_id, "requester_chat_id": requester_chat_id},
+            run,
+        )
 
     @mcp.tool
     async def search_chat_history(chat_id: int, query: str = "", hours: int = 24, limit: int = 20) -> str:
@@ -81,97 +103,102 @@ async def build_server(settings: Settings, bot=None, journal=None, audit=None, a
         return {"id": chat.id, "title": chat.title, "type": chat.type}
 
     @mcp.tool
-    async def send_message(chat_id: int, text: str) -> str:
-        """ارسال پیام متنی به چت."""
-        msg = await bot.send_message(chat_id, text)
-        await audit.record(admin_id, "send_message", str(chat_id), "done")
-        return f"✅ ارسال شد (message_id={msg.message_id})"
+    async def send_message(chat_id: int, text: str, requester_id: int = 0, requester_chat_id: int = 0) -> str:
+        """ارسال پیام متنی به چت. requester_chat_id همان چت جاری کاربر است؛ ارسال به چت دیگر تأیید لازم دارد."""
+        async def run():
+            msg = await bot.send_message(chat_id, text)
+            return f"✅ ارسال شد (message_id={msg.message_id})"
+
+        return await _messaging("send_message", chat_id, requester_id, requester_chat_id, run)
 
     @mcp.tool
-    async def reply(chat_id: int, message_id: int, text: str) -> str:
-        """ریپلای روی یک پیام مشخص."""
-        msg = await bot.send_message(chat_id, text, reply_to_message_id=message_id)
-        await audit.record(admin_id, "reply", str(chat_id), "done")
-        return f"✅ ریپلای شد (message_id={msg.message_id})"
+    async def reply(chat_id: int, message_id: int, text: str, requester_id: int = 0, requester_chat_id: int = 0) -> str:
+        """ریپلای روی یک پیام مشخص؛ هدف باید چت جاری باشد یا مالک تأیید کند."""
+        async def run():
+            msg = await bot.send_message(chat_id, text, reply_to_message_id=message_id)
+            return f"✅ ریپلای شد (message_id={msg.message_id})"
+
+        return await _messaging("reply", chat_id, requester_id, requester_chat_id, run)
 
     @mcp.tool
-    async def react(chat_id: int, message_id: int, emoji: str = "👍") -> str:
+    async def react(chat_id: int, message_id: int, emoji: str = "👍", requester_id: int = 0) -> str:
         """ری‌اکشن ایموجی روی پیام."""
         await bot.set_message_reaction(chat_id, message_id, reaction=[ReactionEmoji(emoji=emoji)])
+        await audit.record(requester_id, "react", str(chat_id), "done")
         return "✅ ری‌اکشن ثبت شد."
 
     @mcp.tool
-    async def send_poll(chat_id: int, question: str, options: list[str]) -> str:
+    async def send_poll(chat_id: int, question: str, options: list[str], requester_id: int = 0) -> str:
         """ایجاد نظرسنجی در چت."""
         await bot.send_poll(chat_id, question, options)
-        await audit.record(admin_id, "send_poll", str(chat_id), "done")
+        await audit.record(requester_id, "send_poll", str(chat_id), "done")
         return "📊 نظرسنجی ارسال شد."
 
     @mcp.tool
-    async def pin_message(chat_id: int, message_id: int) -> str:
+    async def pin_message(chat_id: int, message_id: int, requester_id: int = 0, requester_chat_id: int = 0) -> str:
         """پین پیام در چت — اکشن حساس، نیازمند تأیید مالک."""
         async def run():
             await bot.pin_chat_message(chat_id, message_id)
             return "📌 پیام پین شد."
 
-        return await _sensitive("pin_message", {"chat_id": chat_id, "message_id": message_id}, run)
+        return await _sensitive("pin_message", {"chat_id": chat_id, "message_id": message_id, "requester_id": requester_id, "requester_chat_id": requester_chat_id}, run)
 
     @mcp.tool
-    async def unpin_message(chat_id: int, message_id: int) -> str:
+    async def unpin_message(chat_id: int, message_id: int, requester_id: int = 0) -> str:
         """برداشتن پین — اکشن حساس."""
         async def run():
             await bot.unpin_chat_message(chat_id, message_id)
             return "📌 پین برداشته شد."
 
-        return await _sensitive("unpin_message", {"chat_id": chat_id, "message_id": message_id}, run)
+        return await _sensitive("unpin_message", {"chat_id": chat_id, "message_id": message_id, "requester_id": requester_id}, run)
 
     @mcp.tool
-    async def delete_messages(chat_id: int, message_ids: list[int]) -> str:
+    async def delete_messages(chat_id: int, message_ids: list[int], requester_id: int = 0, requester_chat_id: int = 0) -> str:
         """حذف پیام(ها) — اکشن حساس، نیازمند تأیید مالک."""
         async def run():
             for mid in message_ids:
                 await bot.delete_message(chat_id, mid)
             return f"🗑 {len(message_ids)} پیام حذف شد."
 
-        return await _sensitive("delete_messages", {"chat_id": chat_id, "message_ids": message_ids}, run)
+        return await _sensitive("delete_messages", {"chat_id": chat_id, "message_ids": message_ids, "requester_id": requester_id, "requester_chat_id": requester_chat_id}, run)
 
     @mcp.tool
-    async def forward_messages(chat_id: int, from_chat_id: int, message_ids: list[int]) -> str:
+    async def forward_messages(chat_id: int, from_chat_id: int, message_ids: list[int], requester_id: int = 0) -> str:
         """فوروارد پیام از چتی به چت دیگر — اکشن حساس."""
         async def run():
             await bot.forward_messages(chat_id, from_chat_id, message_ids)
             return "↪️ فوروارد انجام شد."
 
         return await _sensitive(
-            "forward_messages", {"chat_id": chat_id, "from_chat_id": from_chat_id, "message_ids": message_ids}, run
+            "forward_messages", {"chat_id": chat_id, "from_chat_id": from_chat_id, "message_ids": message_ids, "requester_id": requester_id}, run
         )
 
     @mcp.tool
-    async def set_chat_title(chat_id: int, title: str) -> str:
+    async def set_chat_title(chat_id: int, title: str, requester_id: int = 0) -> str:
         """تغییر عنوان گروه/کانال — اکشن حساس."""
         async def run():
             await bot.set_chat_title(chat_id, title)
             return "✏️ عنوان تغییر کرد."
 
-        return await _sensitive("set_chat_title", {"chat_id": chat_id, "title": title}, run)
+        return await _sensitive("set_chat_title", {"chat_id": chat_id, "title": title, "requester_id": requester_id}, run)
 
     @mcp.tool
-    async def ban_member(chat_id: int, user_id: int) -> str:
+    async def ban_member(chat_id: int, user_id: int, requester_id: int = 0) -> str:
         """بن کاربر — اکشن حساس."""
         async def run():
             await bot.ban_chat_member(chat_id, user_id)
             return "🚫 کاربر بن شد."
 
-        return await _sensitive("ban_member", {"chat_id": chat_id, "user_id": user_id}, run)
+        return await _sensitive("ban_member", {"chat_id": chat_id, "user_id": user_id, "requester_id": requester_id}, run)
 
     @mcp.tool
-    async def unban_member(chat_id: int, user_id: int) -> str:
+    async def unban_member(chat_id: int, user_id: int, requester_id: int = 0) -> str:
         """رفع بن — اکشن حساس."""
         async def run():
             await bot.unban_chat_member(chat_id, user_id)
             return "✅ رفع بن شد."
 
-        return await _sensitive("unban_member", {"chat_id": chat_id, "user_id": user_id}, run)
+        return await _sensitive("unban_member", {"chat_id": chat_id, "user_id": user_id, "requester_id": requester_id}, run)
 
     return mcp
 

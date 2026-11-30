@@ -151,7 +151,10 @@ async def _on_voice(update, context):
     path = Path("data/tmp") / f"{uuid4().hex}.ogg"
     path.parent.mkdir(parents=True, exist_ok=True)
     await tg_file.download_to_drive(path)
-    await on_voice(deps, update.effective_chat.id, update.effective_user.id, path, context.bot)
+    try:
+        await on_voice(deps, update.effective_chat.id, update.effective_user.id, path, context.bot)
+    finally:
+        path.unlink(missing_ok=True)
 
 
 async def _cmd_model(update, context):
@@ -227,7 +230,7 @@ async def _on_callback(update, context):
     elif data == "nav:help":
         await _safe_edit(query, h.HELP_TEXT, reply_markup=_start_kb(deps))
     elif data == "nav:model":
-        await _safe_edit(query, "برای تغییر مدل بفرست: /model provider:model")
+        await _safe_edit(query, "برای تغییر مدل بفرست: /model provider:model", reply_markup=InlineKeyboardMarkup([back_row()]))
     elif data.startswith("set_voice:"):
         mode = data.split(":", 1)[1]
         await h.on_settings_toggle(deps, mode, uid)
@@ -254,8 +257,6 @@ async def _on_callback(update, context):
         ok = await approvals.resolve(int(data.split(":", 1)[1]), approved, uid)
         suffix = "✅ تأیید و اجرا شد" if ok and approved else "❌ رد شد" if ok else "⏱ منقضی یا نامعتبر"
         await _safe_edit(query, f"{query.message.text}\n\n{suffix}")
-    elif data == "stop:gen":
-        deps.user_state.setdefault(chat_id, {})["stop"] = True
 
 
 async def _on_error(update, context):

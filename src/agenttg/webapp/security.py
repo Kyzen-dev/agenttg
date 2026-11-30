@@ -26,8 +26,8 @@ def validate_init_data(init_data: str, bot_token: str, max_age_s: int = 86400) -
     if not hmac.compare_digest(expected, received_hash):
         raise InitDataError("امضای initData نامعتبر است")
     auth_date = int(pairs.get("auth_date", "0"))
-    if time.time() - auth_date > max_age_s:
-        raise InitDataError("initData منقضی شده است")
+    if time.time() - auth_date > max_age_s or auth_date - time.time() > 60:
+        raise InitDataError("initData منقضی یا زمان آن نامعتبر است")
     try:
         return json.loads(pairs.get("user", "{}"))
     except json.JSONDecodeError as exc:

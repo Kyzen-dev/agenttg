@@ -59,7 +59,7 @@ async def test_read_tools(settings, tmp_path):
 async def test_write_tool_send_message(settings, tmp_path):
     mcp, bot = await _server(settings, tmp_path)
     async with Client(mcp) as client:
-        result = await client.call_tool("send_message", {"chat_id": 1, "text": "سلام"})
+        result = await client.call_tool("send_message", {"chat_id": 1, "text": "سلام", "requester_chat_id": 1})
         assert "✅" in result.data
     assert (1, "سلام") in bot.sent
 
@@ -92,3 +92,51 @@ async def test_sensitive_delete_denied(settings, tmp_path):
         result = await task
         assert "❌" in result.data
     assert bot.deleted == []
+
+
+async def test_send_message_to_other_chat_requires_approval(settings, tmp_path):
+    mcp, bot = await _server(settings, tmp_path)
+    approvals = ApprovalManager(str(tmp_path / "actions.db"))
+    await approvals.setup()
+    async with Client(mcp) as client:
+        task = asyncio.create_task(
+            client.call_tool("send_message", {"chat_id": 999, "text": "سلام", "requester_id": 222, "requester_chat_id": 111})
+        )
+        await asyncio.sleep(0.3)
+        assert (999, "سلام") not in bot.sent  # هنوز اجرا نشده
+        await approvals.resolve(1, True, approver_id=111)
+        result = await task
+        assert "✅" in result.data
+    assert (999, "سلام") in bot.sent
+
+
+async def test_send_message_same_chat_audits_real_requester(settings, tmp_path):
+    mcp, bot = await _server(settings, tmp_path)
+    async with Client(mcp) as client:
+        await client.call_tool("send_message", {"chat_id": 111, "text": "سلام", "requester_id": 222, "requester_chat_id": 111})
+    from agenttg.telegram_actions.audit import AuditLog
+
+    rows = await AuditLog(str(tmp_path / "actions.db")).recent(1)
+    assert rows[0]["actor_id"] == 222
+    assert rows[0]["result"] == "done"
+
+
+async def test_failed_sensitive_action_writes_failed_audit(settings, tmp_path):
+    mcp, bot = await _server(settings, tmp_path)
+    approvals = ApprovalManager(str(tmp_path / "actions.db"))
+    await approvals.setup()
+
+    async def failing_pin(chat_id, message_id):
+        raise RuntimeError("not admin")
+
+    bot.pin_chat_message = failing_pin
+    async with Client(mcp) as client:
+        task = asyncio.create_task(client.call_tool("pin_message", {"chat_id": -100, "message_id": 5}))
+        await asyncio.sleep(0.3)
+        await approvals.resolve(1, True, approver_id=111)
+        result = await task
+        assert "خطا" in result.data
+    from agenttg.telegram_actions.audit import AuditLog
+
+    rows = await AuditLog(str(tmp_path / "actions.db")).recent(1)
+    assert rows[0]["result"] == "failed"

@@ -7,7 +7,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.staticfiles import StaticFiles
 
 from agenttg.agent import Deps
-from agenttg.telegram.auth import is_admin
+from agenttg.telegram.auth import is_admin, is_allowed
 from agenttg.telegram.handlers import on_settings_toggle, voice_mode_of
 from agenttg.telegram_actions.audit import AuditLog
 from agenttg.telegram_actions.server import actions_db_path
@@ -21,11 +21,14 @@ def create_webapp(deps: Deps) -> FastAPI:
 
     def current_user(request: Request) -> dict:
         try:
-            return validate_init_data(
+            user = validate_init_data(
                 request.headers.get("X-Telegram-Init-Data", ""), deps.settings.bot.token
             )
         except InitDataError as exc:
             raise HTTPException(status_code=401, detail=str(exc)) from exc
+        if not is_allowed(deps.settings, user["id"]):
+            raise HTTPException(status_code=403, detail="⛔ دسترسی ندارید")
+        return user
 
     @app.get("/api/webapp/home")
     async def home(user: dict = Depends(current_user)):
@@ -103,6 +106,8 @@ def create_webapp(deps: Deps) -> FastAPI:
         if model not in ("mini", "lite"):
             raise HTTPException(status_code=400, detail="مدل صوتی نامعتبر است")
         voice = str(payload.get("voice", deps.settings.voice.voice))
+        if voice not in ("parisa.wav", "voice1.wav", "voice2.wav"):
+            raise HTTPException(status_code=400, detail="صدای انتخاب‌شده نامعتبر است")
         text = prepare_spoken_text(raw_text)
         if not text:
             raise HTTPException(

@@ -96,7 +96,8 @@ function renderMemories(filter = "") {
   const list = $("#memory-list");
   list.replaceChildren();
   const items = state.memories.filter((m) => m.text.includes(filter) || m.category.includes(filter));
-  $("#memory-empty").hidden = state.memories.length !== 0;
+  $("#memory-empty").hidden = items.length !== 0;
+  $("#memory-empty h2").textContent = state.memories.length === 0 ? "هنوز چیزی به‌خاطرم نیست." : "چیزی با این جستجو پیدا نشد.";
   $("#memory-count").textContent = String(state.memories.length).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[d]);
   items.forEach((m) => {
     const card = el("div", "card memory-card");
@@ -144,7 +145,10 @@ $("#memory-search").addEventListener("input", (e) => renderMemories(e.target.val
 /* ---------- Voice studio ---------- */
 $$("#tts-model button").forEach((b) => b.addEventListener("click", () => {
   state.ttsModel = b.dataset.value;
-  $$("#tts-model button").forEach((x) => x.classList.toggle("selected", x === b));
+  $$("#tts-model button").forEach((x) => {
+    x.classList.toggle("selected", x === b);
+    x.setAttribute("aria-checked", String(x === b));
+  });
 }));
 $("#tts-generate").addEventListener("click", async () => {
   const text = $("#tts-text").value.trim();
@@ -182,7 +186,11 @@ function renderSettings() {
   $("#main-model").textContent = shortModel(s.main_model);
   $("#persona-name").textContent = s.persona.name;
   $("#persona-tone").textContent = s.persona.tone;
-  $$("#voice-mode button").forEach((b) => b.classList.toggle("selected", b.dataset.value === s.voice_mode));
+  $$("#voice-mode button").forEach((b) => {
+    const selected = b.dataset.value === s.voice_mode;
+    b.classList.toggle("selected", selected);
+    b.setAttribute("aria-checked", String(selected));
+  });
 }
 $$("#voice-mode button").forEach((b) => b.addEventListener("click", () => {
   state.settings.voice_mode = b.dataset.value;
@@ -197,6 +205,16 @@ $("#settings-save").addEventListener("click", async () => {
   } catch (e) { toast(e.message); } finally { button.disabled = false; }
 });
 
+function showFatal(message) {
+  document.body.classList.add("fatal");
+  $("#fatal").hidden = false;
+  if (message) $("#fatal p").textContent = message;
+  $$("button, input, textarea, select").forEach((control) => {
+    if (control.id !== "fatal-retry") control.disabled = true;
+  });
+}
+$("#fatal-retry").addEventListener("click", () => window.location.reload());
+
 /* ---------- Boot ---------- */
 (async () => {
   try {
@@ -206,6 +224,6 @@ $("#settings-save").addEventListener("click", async () => {
     renderSettings();
     loadHome();
   } catch (e) {
-    toast("برای استفاده، پنل را از داخل تلگرام باز کن");
+    showFatal("برای استفاده، پنل را از داخل تلگرام باز کن — احراز هویت یا اتصال backend ناموفق بود.");
   }
 })();

@@ -165,6 +165,11 @@ textarea:focus, select:focus, input[type="search"]:focus { border-color: var(--c
 .nav-item span { font-size: 20px; line-height: 1; }
 .nav-item small { font-size: 11px; font-weight: 650; }
 .nav-item.active { background: var(--midnight); color: var(--cyan); }
+.fatal-card { padding: 24px; border-radius: var(--radius-lg); background: var(--midnight); color: #F5F8FF; margin-bottom: 18px; }
+.fatal-card h2 { color: var(--cyan); margin-bottom: 8px; }
+.fatal-card p { color: #B9C8E3; margin-bottom: 16px; font-size: 13px; }
+body.fatal .page, body.fatal .stats-grid, body.fatal .section-heading { display: none !important; }
+
 .toast { position: fixed; z-index: 50; bottom: 86px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 32px); padding: 11px 18px; border-radius: 99px; background: var(--midnight); color: #F5F8FF; font-size: 13px; box-shadow: 0 10px 30px rgb(11 18 32 / 24%); animation: pageIn .18s ease; }
 
 @media (min-width: 700px) {

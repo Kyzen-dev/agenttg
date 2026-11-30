@@ -3,13 +3,29 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
+from html import escape
 
 from telegram.error import RetryAfter, TelegramError
 
 logger = logging.getLogger(__name__)
 
 CHUNK_LIMIT = 3900
+
+_MD_LINK = re.compile(r"\[([^\]]+)\]\((https?://[^\s)]+)\)")
+_MD_BOLD = re.compile(r"\*\*(.+?)\*\*")
+_MD_ITALIC = re.compile(r"(?<!\*)\*([^*\n]+)\*(?!\*)")
+_MD_CODE = re.compile(r"`([^`\n]+)`")
+
+
+def format_html(text: str) -> str:
+    """قالب‌بندی امن پاسخ مدل برای parse_mode=HTML؛ متن کاربر/وب escape می‌شود."""
+    escaped = escape(text, quote=False)
+    escaped = _MD_CODE.sub(r"<code>\1</code>", escaped)
+    escaped = _MD_BOLD.sub(r"<b>\1</b>", escaped)
+    escaped = _MD_ITALIC.sub(r"<i>\1</i>", escaped)
+    return _MD_LINK.sub(r'<a href="\2">\1</a>', escaped)
 
 
 def _utf16_len(text: str) -> int:
@@ -73,14 +89,15 @@ class ResponseStreamer:
 
     async def _edit(self, text: str, reply_markup=None):
         return await self._bot.edit_message_text(
-            text, chat_id=self._chat_id, message_id=self._msg.message_id, reply_markup=reply_markup
+            format_html(text), chat_id=self._chat_id, message_id=self._msg.message_id,
+            reply_markup=reply_markup, parse_mode="HTML",
         )
 
-    async def update(self, text: str) -> None:
+    async def update(self, text: str, force: bool = False) -> None:
         if self._msg is None:
             return
         now = time.monotonic()
-        if now - self._last_edit < self._interval:
+        if not force and now - self._last_edit < self._interval:
             return
         try:
             await self._edit(text)
@@ -98,7 +115,11 @@ class ResponseStreamer:
                 messages.append(await _retrying(lambda c=chunk, m=markup: self._edit(c, m)))
             else:
                 messages.append(
-                    await _retrying(lambda c=chunk, m=markup: self._bot.send_message(self._chat_id, c, reply_markup=m))
+                    await _retrying(
+                        lambda c=chunk, m=markup: self._bot.send_message(
+                            self._chat_id, format_html(c), reply_markup=m, parse_mode="HTML"
+                        )
+                    )
                 )
         return messages
 

@@ -27,7 +27,7 @@ async def on_voice(deps: Deps, chat_id: int, user_id: int, audio_path: Path | st
         return
 
     await bot.send_message(chat_id, f"🎙 متن پیام شما:\n{transcript}")
-    final_text = await on_text(deps, chat_id, user_id, transcript, bot)
+    final_text = await on_text(deps, chat_id, user_id, transcript, bot, stream_text=voice_mode_of(deps, user_id) != "on")
     if not final_text:
         return
     if voice_mode_of(deps, user_id) not in ("on", "auto"):

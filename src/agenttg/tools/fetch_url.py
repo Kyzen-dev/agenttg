@@ -1,6 +1,7 @@
 """Fetch a URL safely: SSRF egress policy, redirect revalidation, byte-capped read."""
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import logging
 import re
@@ -29,6 +30,7 @@ def html_to_text(html: str) -> str:
 def _ip_blocked(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     return (
         ip.is_private
+        or ip.is_global is False  # شامل CGNAT 100.64/10، unnamed، reserved
         or ip.is_loopback
         or ip.is_link_local
         or ip.is_reserved
@@ -41,20 +43,31 @@ def _default_resolver(host: str) -> list[str]:
     return [info[4][0] for info in socket.getaddrinfo(host, 443)]
 
 
-def validate_url(url: str, resolver=_default_resolver) -> None:
+async def validate_url(url: str, resolver=_default_resolver) -> None:
     """فقط http(s) و فقط مقصدهای عمومی؛ هر IP خصوصی/لوکال مسدود است (ضد SSRF)."""
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError("آدرس نامعتبر")
+    if parsed.username or parsed.password:
+        raise ValueError("آدرس با اعتبارنامه پذیرفته نمی‌شود")
     host = parsed.hostname
-    try:
+    if not host:
+        raise ValueError("آدرس نامعتبر")
+    # فقط نام دامنهٔ استاندارد یا IP صریحِ کامل؛ فرم‌های کوتاه/اعشاری/هگز رد می‌شوند
+    # (مثل 127.1 یا 2130706433 که سیستم‌عامل‌ها آن‌ها را به loopback حل می‌کنند)
+    is_dotted_quad = re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", host) is not None
+    if re.fullmatch(r"[0-9a-fA-F:.]+", host) and not is_dotted_quad:
+        ip_obj = ipaddress.ip_address(host)  # IPv6 یا IPv4 کامل
+        if _ip_blocked(ip_obj):
+            raise ValueError("مقصد غیرمجاز (آدرس خصوصی)")
+        return
+    if is_dotted_quad:
         if _ip_blocked(ipaddress.ip_address(host)):
             raise ValueError("مقصد غیرمجاز (آدرس خصوصی)")
-        return  # IP عمومی به‌صورت literal — بدون نیاز به DNS
-    except ValueError as exc:
-        if "مقصد غیرمجاز" in str(exc):
-            raise
-    for ip_str in resolver(host):
+        return
+    if not re.fullmatch(r"[A-Za-z0-9.\-\u00A1-\uFFFF]+", host) or "." not in host:
+        raise ValueError("نام میزبان نامعتبر")
+    for ip_str in await asyncio.to_thread(resolver, host):
         if _ip_blocked(ipaddress.ip_address(ip_str)):
             raise ValueError("مقصد غیرمجاز (آدرس خصوصی)")
 
@@ -67,7 +80,7 @@ def fetch_url_tool(client_factory=httpx.AsyncClient, resolver=_default_resolver)
         try:
             async with client_factory(timeout=15, headers=_UA, follow_redirects=False) as client:
                 for _ in range(4):
-                    validate_url(current, resolver)
+                    await validate_url(current, resolver)
                     async with client.stream("GET", current) as resp:
                         if resp.status_code in (301, 302, 303, 307, 308):
                             location = resp.headers.get("location")

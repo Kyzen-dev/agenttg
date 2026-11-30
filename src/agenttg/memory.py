@@ -61,8 +61,12 @@ class MemoryStore:
         return facts
 
     async def forget_by_id(self, user_id: int, key: str) -> bool:
-        await self._store.adelete(_namespace(user_id), key=key)
-        return True
+        items = await self._store.asearch(_namespace(user_id), limit=1000)
+        for item in items:
+            if item.key == key:
+                await self._store.adelete(_namespace(user_id), key=key)
+                return True
+        return False
 
     async def forget(self, user_id: int, text_prefix: str) -> bool:
         items = await self._store.asearch(_namespace(user_id), limit=1000)
