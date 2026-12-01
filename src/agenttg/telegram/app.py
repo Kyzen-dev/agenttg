@@ -252,7 +252,7 @@ async def _on_callback(update, context):
     await query.answer()
     deps = context.bot_data["deps"]
     uid = update.effective_user.id
-    chat_id = update.effective_chat.id
+    chat_id = update.effective_chat.id if update.effective_chat is not None else update.effective_user.id
     data = query.data or ""
 
     if data == "nav:start" or data == "noop:chat":
