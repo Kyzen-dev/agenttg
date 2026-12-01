@@ -8,7 +8,9 @@ import asyncio
 from telegram import InlineQueryResultArticle, InputTextMessageContent
 
 from agenttg.agent import Deps
+from agenttg.models_registry import build_main_model
 from agenttg.telegram.auth import is_admin
+from langchain_core.messages import HumanMessage, SystemMessage
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +22,21 @@ def _article(title: str, text: str, description: str = "") -> InlineQueryResultA
         description=description or text[:90],
         input_message_content=InputTextMessageContent(message_text=text),
     )
+
+
+async def _direct_answer(deps: Deps, text: str, user_id: int) -> str:
+    """مسیر سریع inline: فقط مدل، بدون graph و ابزارهای سنگین (به‌منظور timeout تلگرام)."""
+    model = build_main_model(deps.settings)
+    response = await model.ainvoke(
+        [
+            SystemMessage(
+                "تو یک دستیار فارسی سریع و دقیق هستی. پاسخ را کوتاه، مفید و استاندارد فارسی بده. "
+                "اگر سؤال به اطلاعات لحظه‌ای/وب نیاز دارد، بگو کاربر همان را در خود ربات بپرسد."
+            ),
+            HumanMessage(text),
+        ]
+    )
+    return response.content
 
 
 async def on_inline_query(deps: Deps, query, bot) -> None:
@@ -46,19 +63,10 @@ async def on_inline_query(deps: Deps, query, bot) -> None:
         )
         return
     try:
-        result = await asyncio.wait_for(
-            deps.graph.ainvoke(
-                {"messages": [("user", text)]},
-                config={"configurable": {"thread_id": f"inline-{query.from_user.id}"}},
-                context={
-                    "user_id": query.from_user.id,
-                    "chat_id": query.from_user.id,
-                    "reminder_store": deps.reminders,
-                },
-            ),
+        answer = await asyncio.wait_for(
+            _direct_answer(deps, text, query.from_user.id),
             timeout=8.5,  # تلگرام برای inline timeout دارد؛ نباید بیش از ~۱۰ ثانیه صبر کرد
         )
-        answer = result["messages"][-1].content
         if isinstance(answer, list):
             answer = "".join(b.get("text", "") for b in answer if isinstance(b, dict))
         if len(answer) > 3500:
