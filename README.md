@@ -23,6 +23,7 @@
 | 🎛 کنترل بدون Mini App | `/memory` افزودن/جستجو/حذف، `/tts` با Mini/Lite و انتخاب صدا، `/voices` |
 | 🩺 پایداری | `scripts/watchdog.ps1` برای restart خودکار AgentTg/Cilla/Cloudflare و `restart-all.bat` برای ری‌استارت دستی |
 | 🕘 تاریخچه صدا | `/history` و صفحهٔ آرشیو Mini App با زمان، مدت، حجم و پخش هر فایل |
+| 📚 اسناد | ارسال PDF/TXT/DOCX، `/docs` و `/forgetdoc` — سؤال از سند با نقل قول و شماره صفحه |
 
 ## راه‌اندازی سریع (ویندوز)
 

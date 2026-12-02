@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import InlineKeyboardMarkup
 
 from agenttg.agent import Deps
 from agenttg.docs.extract import DocumentError, extract_text

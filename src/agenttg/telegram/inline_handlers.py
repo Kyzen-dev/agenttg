@@ -3,14 +3,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 from uuid import uuid4
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_openai import ChatOpenAI
 from telegram import InlineQueryResultArticle, InputTextMessageContent
 
 from agenttg.agent import Deps
+from agenttg.models_registry import build_main_model
 from agenttg.telegram.auth import is_admin
 
 logger = logging.getLogger(__name__)
@@ -27,23 +26,18 @@ def _article(title: str, text: str, description: str = "") -> InlineQueryResultA
 
 async def _direct_answer(deps: Deps, text: str, user_id: int) -> str:
     """مسیر سریع inline: فقط مدل، بدون graph و ابزارهای سنگین (به‌منظور timeout تلگرام)."""
-    model = ChatOpenAI(
-        model=deps.settings.models.inline_model,
-        base_url=deps.settings.models.numes_base_url,
-        api_key=os.environ.get("NUMES_API_KEY") or "local-no-key",
-        max_retries=0,
-        use_responses_api=False,
-        timeout=8.5,
-        max_tokens=160,
-    )
-    response = await model.ainvoke(
-        [
-            SystemMessage(
-                "تو یک دستیار فارسی سریع و دقیق هستی. پاسخ را کوتاه، مفید و استاندارد فارسی بده. "
-                "اگر سؤال به اطلاعات لحظه‌ای/وب نیاز دارد، بگو کاربر همان را در خود ربات بپرسد."
-            ),
-            HumanMessage(text),
-        ]
+    model = build_main_model(deps.settings)
+    response = await asyncio.wait_for(
+        model.ainvoke(
+            [
+                SystemMessage(
+                    "تو یک دستیار فارسی سریع و دقیق هستی. پاسخ را کوتاه، مفید و استاندارد فارسی بده. "
+                    "اگر سؤال به اطلاعات لحظه‌ای/وب نیاز دارد، بگو کاربر همان را در خود ربات بپرسد."
+                ),
+                HumanMessage(text),
+            ]
+        ),
+        timeout=8.8,
     )
     return response.content
 
