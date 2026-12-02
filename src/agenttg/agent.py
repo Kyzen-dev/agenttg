@@ -11,6 +11,7 @@ from langchain_core.messages import SystemMessage
 from langgraph.store.base import BaseStore
 
 from agenttg.config import Settings
+from agenttg.docs.store import DocumentStore, documents_db_path
 from agenttg.mcp_client import load_mcp_tools
 from agenttg.memory import MemoryStore
 from agenttg.models_registry import build_main_model, build_utility_model
@@ -71,6 +72,8 @@ async def build_graph(
     memory = MemoryStore(store)
     reminder_store = ReminderStore(reminders_db_path(settings))
     await reminder_store.setup()
+    doc_store = DocumentStore(documents_db_path(settings))
+    await doc_store.setup()
     middleware = [
         SummarizationMiddleware(
             model=utility,
@@ -81,7 +84,7 @@ async def build_graph(
     ]
     return create_agent(
         model=model,
-        tools=build_core_tools(settings, reminder_store) + await load_mcp_tools(settings.mcp_servers),
+        tools=build_core_tools(settings, reminder_store, doc_store) + await load_mcp_tools(settings.mcp_servers),
         middleware=middleware,
         checkpointer=checkpointer,
         store=store,
@@ -97,6 +100,7 @@ class Deps:
     checkpointer: Any
     store: BaseStore
     reminders: ReminderStore | None = None
+    docs: DocumentStore | None = None
     user_state: dict[int, dict[str, Any]] = field(default_factory=dict)
     resources: list[Any] = field(default_factory=list)  # context managerهای باز (برای بستن در shutdown)
     chat_locks: dict[int, asyncio.Lock] = field(default_factory=dict)

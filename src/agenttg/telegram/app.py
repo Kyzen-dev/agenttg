@@ -19,6 +19,7 @@ from agenttg.briefing import send_briefing
 from agenttg.config import Settings
 from agenttg.telegram import handlers as h
 from agenttg.telegram.auth import AuthMiddleware, is_admin
+from agenttg.telegram.document_handlers import on_docs, on_document, on_forgetdoc
 from agenttg.telegram.history_handlers import on_history
 from agenttg.telegram.inline_handlers import on_inline_query
 from agenttg.telegram.keyboards import back_row, settings_keyboard, start_keyboard
@@ -122,6 +123,37 @@ async def _cmd_voices(update, context):
 
 async def _cmd_history(update, context):
     await on_history(context.bot_data["deps"], update.effective_chat.id, context.bot)
+
+
+async def _cmd_docs(update, context):
+    deps = context.bot_data["deps"]
+    text, _ = await on_docs(deps, update.effective_user.id)
+    await update.message.reply_text(text)
+
+
+async def _cmd_forgetdoc(update, context):
+    deps = context.bot_data["deps"]
+    if not context.args or not context.args[0].isdigit():
+        await update.message.reply_text("استفاده: /forgetdoc <شناسهٔ سند>")
+        return
+    ok = await on_forgetdoc(deps, int(context.args[0]), update.effective_user.id)
+    await update.message.reply_text("🗑 سند حذف شد." if ok else "سند پیدا نشد.")
+
+
+async def _on_document(update, context):
+    from pathlib import Path
+    from uuid import uuid4
+
+    deps = context.bot_data["deps"]
+    doc = update.message.document
+    tg_file = await doc.get_file()
+    path = Path("data/tmp") / f"{uuid4().hex}_{doc.file_name}"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    await tg_file.download_to_drive(path)
+    try:
+        await on_document(deps, update.effective_user.id, update.effective_chat.id, path, context.bot)
+    finally:
+        path.unlink(missing_ok=True)
 
 
 async def _cmd_settings(update, context):
@@ -390,6 +422,9 @@ def build_application(settings: Settings, deps) -> Application:
     app.add_handler(CommandHandler("tts", _cmd_tts))
     app.add_handler(CommandHandler("voices", _cmd_voices))
     app.add_handler(CommandHandler("history", _cmd_history))
+    app.add_handler(CommandHandler("docs", _cmd_docs))
+    app.add_handler(CommandHandler("forgetdoc", _cmd_forgetdoc))
+    app.add_handler(MessageHandler(filters.Document.ALL, _on_document))
     app.add_handler(InlineQueryHandler(_on_inline_query))
     app.add_handler(CallbackQueryHandler(_on_callback))
     app.add_handler(MessageHandler(filters.VOICE | filters.AUDIO, _on_voice))

@@ -7,6 +7,11 @@ from pathlib import Path
 
 import aiosqlite
 
+
+def documents_db_path(settings) -> Path:
+    return Path(settings.db.sqlite_path).parent / "documents.db"
+
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS documents (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
