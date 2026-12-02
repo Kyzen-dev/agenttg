@@ -1,16 +1,17 @@
 """Inline assistant: answer @FjAgentbot <question> in any chat."""
 from __future__ import annotations
 
+import asyncio
 import logging
+import os
 from uuid import uuid4
 
-import asyncio
+from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_openai import ChatOpenAI
 from telegram import InlineQueryResultArticle, InputTextMessageContent
 
 from agenttg.agent import Deps
-from agenttg.models_registry import build_main_model
 from agenttg.telegram.auth import is_admin
-from langchain_core.messages import HumanMessage, SystemMessage
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +27,15 @@ def _article(title: str, text: str, description: str = "") -> InlineQueryResultA
 
 async def _direct_answer(deps: Deps, text: str, user_id: int) -> str:
     """مسیر سریع inline: فقط مدل، بدون graph و ابزارهای سنگین (به‌منظور timeout تلگرام)."""
-    model = build_main_model(deps.settings)
+    model = ChatOpenAI(
+        model=deps.settings.models.inline_model,
+        base_url=deps.settings.models.numes_base_url,
+        api_key=os.environ.get("NUMES_API_KEY") or "local-no-key",
+        max_retries=0,
+        use_responses_api=False,
+        timeout=8.5,
+        max_tokens=160,
+    )
     response = await model.ainvoke(
         [
             SystemMessage(
@@ -65,14 +74,14 @@ async def on_inline_query(deps: Deps, query, bot) -> None:
     try:
         answer = await asyncio.wait_for(
             _direct_answer(deps, text, query.from_user.id),
-            timeout=8.5,  # تلگرام برای inline timeout دارد؛ نباید بیش از ~۱۰ ثانیه صبر کرد
+            timeout=9.2,  # تلگرام برای inline timeout دارد؛ نباید بیش از ~۱۰ ثانیه صبر کرد
         )
         if isinstance(answer, list):
             answer = "".join(b.get("text", "") for b in answer if isinstance(b, dict))
         if len(answer) > 3500:
             answer = answer[:3500] + "…"
         await bot.answer_inline_query(query.id, [_article("پاسخ دستیار", answer)], cache_time=0)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         await bot.answer_inline_query(
             query.id,
             [_article("پاسخ کندتر از حد معمول", "⏳ تولید پاسخ طول کشید. لطفاً همان سؤال را در خود ربات بپرس تا کامل جواب بگیرم.")],

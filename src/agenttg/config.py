@@ -55,6 +55,7 @@ class ModelsSettings(BaseModel):
     fallbacks: list[str] = Field(default_factory=list)
     base_url: str | None = None
     numes_base_url: str = "https://api.numes.ai/api/v1"
+    inline_model: str = "deepseek/deepseek-v4.1-flash:free"
     api_key_env_map: dict[str, str] = Field(default_factory=dict)
 
 
