@@ -21,11 +21,11 @@ from agenttg.telegram import handlers as h
 from agenttg.telegram.auth import AuthMiddleware, is_admin
 from agenttg.telegram.document_handlers import on_docs, on_document, on_forgetdoc
 from agenttg.telegram.history_handlers import on_history
-from agenttg.telegram.image_handlers import on_image
+from agenttg.telegram.image_handlers import on_image, on_pending_image
 from agenttg.telegram.inline_handlers import on_inline_query
 from agenttg.telegram.keyboards import back_row, settings_keyboard, start_keyboard, voice_choice_keyboard
 from agenttg.telegram.reminder_handlers import on_cancel_reminder, on_reminders
-from agenttg.telegram.tts_handlers import VOICES, on_tts, tts_model_keyboard
+from agenttg.telegram.tts_handlers import VOICES, on_pending_tts, on_tts, tts_model_keyboard
 from agenttg.telegram_actions.approvals import ApprovalManager
 from agenttg.telegram_actions.audit import AuditLog
 from agenttg.telegram_actions.journal import MessageJournal
@@ -250,7 +250,16 @@ async def _on_text(update, context):
     deps = context.bot_data["deps"]
     message = update.message
     text = message.text or ""
-    pending = await h.on_memory_text(deps, update.effective_user.id, text)
+    uid = update.effective_user.id
+    if deps.user_state.get(uid, {}).get("awaiting_tts"):
+        deps.user_state[uid]["tts_text"] = text
+        await on_pending_tts(deps, uid, context.bot)
+        return
+    if deps.user_state.get(uid, {}).get("awaiting_image"):
+        deps.user_state[uid]["image_prompt"] = text
+        await on_pending_image(deps, uid, context.bot)
+        return
+    pending = await h.on_memory_text(deps, uid, text)
     if pending is not None:
         await message.reply_text(pending)
         return
@@ -364,9 +373,19 @@ async def _on_callback(update, context):
     elif data == "voice:stt":
         await _safe_edit(query, "🎙 ویس کوتاه بفرست تا متن آن را نشان دهم. سپس در همان چت گفتگو را ادامه میدهیم.", reply_markup=voice_choice_keyboard())
     elif data == "voice:tts":
-        await _safe_edit(query, "🗣 متن فارسی بنویس و بفرست تا به صدا تبدیل کنم: /tts متن تو", reply_markup=voice_choice_keyboard())
+        deps.user_state.setdefault(uid, {})["awaiting_tts"] = True
+        await _safe_edit(query, "🗣 متن فارسی را بفرست تا به صدا تبدیل کنم.", reply_markup=voice_choice_keyboard())
+    elif data == "tts:text":
+        deps.user_state.setdefault(uid, {})["awaiting_tts"] = True
+        await _safe_edit(query, "🗣 متن فارسی را بفرست تا به صدا تبدیل کنم.", reply_markup=InlineKeyboardMarkup([back_row()]))
+    elif data == "image:text":
+        deps.user_state.setdefault(uid, {})["awaiting_image"] = True
+        await _safe_edit(query, "🎨 توصیف تصویر را بفرست تا بسازم.", reply_markup=InlineKeyboardMarkup([back_row()]))
+    elif data == "voice:stt":
+        await _safe_edit(query, "🎙 ویس کوتاه بفرست تا متن آن را نشان دهم.", reply_markup=voice_choice_keyboard())
     elif data == "docs:upload":
         await _safe_edit(query, "📚 PDF، TXT یا DOCX بفرست تا ذخیره و قابل جستجو شود.\nسپس بپرس: «در سند چه آمده؟»", reply_markup=InlineKeyboardMarkup([back_row()]))
+    elif data == "mem:add":
         deps.user_state.setdefault(uid, {})["awaiting_memory"] = True
         await _safe_edit(query, "🧠 واقعیت جدید را بنویس تا در حافظه ذخیره کنم.", reply_markup=InlineKeyboardMarkup([back_row()]))
     elif data.startswith("tts:model:") or data.startswith("tts:voice:"):

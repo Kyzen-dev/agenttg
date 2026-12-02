@@ -27,6 +27,16 @@ def tts_model_keyboard() -> InlineKeyboardMarkup:
     )
 
 
+async def on_pending_tts(deps, user_id: int, bot) -> bool:
+    state = deps.user_state.get(user_id, {})
+    if not state.get("awaiting_tts"):
+        return False
+    text = state.pop("tts_text", "")
+    state.pop("awaiting_tts", None)
+    await on_tts(deps, user_id, user_id, text, state.get("tts_model", "mini"), state.get("tts_voice", deps.settings.voice.voice), bot)
+    return True
+
+
 async def on_tts(deps: Deps, user_id: int, chat_id: int, text: str, model: str, voice: str, bot) -> None:
     cilla = CillaVoiceClient(deps.settings.voice.cilla_base_url)
     try:

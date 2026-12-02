@@ -7,6 +7,16 @@ from agenttg.agent import Deps
 from agenttg.images.client import ImageClient, ImageError
 
 
+async def on_pending_image(deps, user_id: int, bot) -> bool:
+    state = deps.user_state.get(user_id, {})
+    if not state.get("awaiting_image"):
+        return False
+    prompt = state.pop("image_prompt", "")
+    state.pop("awaiting_image", None)
+    await on_image(deps, user_id, user_id, prompt, bot)
+    return True
+
+
 async def on_image(deps: Deps, user_id: int, chat_id: int, prompt: str, bot) -> None:
     prompt = (prompt or "").strip()
     if not prompt:
