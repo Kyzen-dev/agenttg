@@ -40,7 +40,7 @@ async def _tavily(query: str, max_results: int, api_key: str, client_factory) ->
             return _format(resp.json().get("results", []))
 
 
-async def _ddg(query: str, max_results: int, timeout: float = 8) -> str:
+async def _ddg(query: str, max_results: int, timeout: float = 10) -> str:
     def _run() -> str:
         return _format(DDGS().text(query, max_results=max_results))
 
