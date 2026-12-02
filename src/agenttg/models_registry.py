@@ -49,4 +49,10 @@ def build_main_model(settings: Settings) -> BaseChatModel:
 
 
 def build_utility_model(settings: Settings) -> BaseChatModel:
-    return _build_one(settings.models.utility, settings)
+    utility = _build_one(settings.models.utility, settings)
+    fallbacks = [
+        _build_one(spec, settings)
+        for spec in ("numes:deepseek/deepseek-v4.1-flash:free", "numes:moonshotai/kimi-k3.1-pro:free")
+        if spec != settings.models.utility
+    ]
+    return utility.with_fallbacks(fallbacks, exceptions_to_handle=(Exception,)) if fallbacks else utility
