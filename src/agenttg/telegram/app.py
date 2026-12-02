@@ -21,6 +21,7 @@ from agenttg.telegram import handlers as h
 from agenttg.telegram.auth import AuthMiddleware, is_admin
 from agenttg.telegram.document_handlers import on_docs, on_document, on_forgetdoc
 from agenttg.telegram.history_handlers import on_history
+from agenttg.telegram.image_handlers import on_image
 from agenttg.telegram.inline_handlers import on_inline_query
 from agenttg.telegram.keyboards import back_row, settings_keyboard, start_keyboard
 from agenttg.telegram.reminder_handlers import on_cancel_reminder, on_reminders
@@ -123,6 +124,11 @@ async def _cmd_voices(update, context):
 
 async def _cmd_history(update, context):
     await on_history(context.bot_data["deps"], update.effective_chat.id, context.bot)
+
+
+async def _cmd_image(update, context):
+    deps = context.bot_data["deps"]
+    await on_image(deps, update.effective_user.id, update.effective_chat.id, " ".join(context.args or []), context.bot)
 
 
 async def _cmd_docs(update, context):
@@ -424,6 +430,7 @@ def build_application(settings: Settings, deps) -> Application:
     app.add_handler(CommandHandler("history", _cmd_history))
     app.add_handler(CommandHandler("docs", _cmd_docs))
     app.add_handler(CommandHandler("forgetdoc", _cmd_forgetdoc))
+    app.add_handler(CommandHandler("image", _cmd_image))
     app.add_handler(MessageHandler(filters.Document.ALL, _on_document))
     app.add_handler(InlineQueryHandler(_on_inline_query))
     app.add_handler(CallbackQueryHandler(_on_callback))

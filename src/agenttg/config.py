@@ -56,6 +56,7 @@ class ModelsSettings(BaseModel):
     base_url: str | None = None
     numes_base_url: str = "https://api.numes.ai/api/v1"
     inline_model: str = "deepseek/deepseek-v4.1-flash:free"
+    image_model: str = "gpt-image-2.5"
     api_key_env_map: dict[str, str] = Field(default_factory=dict)
 
 
