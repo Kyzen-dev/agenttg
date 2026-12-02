@@ -33,6 +33,30 @@ class FakeActionsBot:
         return SimpleNamespace(message_id=43)
 
 
+async def _wait_approval_message(bot, timeout=3):
+    for _ in range(int(timeout / 0.05)):
+        if any("⚠️" in t for _, t in bot.sent):
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError("approval message was not sent")
+
+
+async def _wait_pending(approvals, timeout=3):
+    for _ in range(int(timeout / 0.05)):
+        if await aiosqlite_pending(approvals):
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError("approval request was not created")
+
+
+async def aiosqlite_pending(approvals):
+    import aiosqlite
+
+    async with aiosqlite.connect(approvals._db) as db:
+        async with db.execute("SELECT COUNT(*) FROM approvals WHERE status='pending'") as cur:
+            return (await cur.fetchone())[0] > 0
+
+
 async def _server(settings, tmp_path):
     settings.db.sqlite_path = tmp_path / "core.db"
     bot = FakeActionsBot()
@@ -71,7 +95,8 @@ async def test_sensitive_pin_with_approval(settings, tmp_path):
 
     async with Client(mcp) as client:
         task = asyncio.create_task(client.call_tool("pin_message", {"chat_id": -100, "message_id": 5}))
-        await asyncio.sleep(0.3)
+        await _wait_pending(approvals)
+        await _wait_approval_message(bot)
         assert bot.pinned == []  # هنوز اجرا نشده — منتظر تأیید
         assert any("⚠️" in t for _, t in bot.sent)  # درخواست تأیید برای مالک اومده
         await approvals.resolve(1, True, approver_id=111)
@@ -87,7 +112,8 @@ async def test_sensitive_delete_denied(settings, tmp_path):
 
     async with Client(mcp) as client:
         task = asyncio.create_task(client.call_tool("delete_messages", {"chat_id": -100, "message_ids": [1, 2]}))
-        await asyncio.sleep(0.3)
+        await _wait_pending(approvals)
+        await _wait_approval_message(bot)
         await approvals.resolve(1, False, approver_id=111)
         result = await task
         assert "❌" in result.data
@@ -102,7 +128,8 @@ async def test_send_message_to_other_chat_requires_approval(settings, tmp_path):
         task = asyncio.create_task(
             client.call_tool("send_message", {"chat_id": 999, "text": "سلام", "requester_id": 222, "requester_chat_id": 111})
         )
-        await asyncio.sleep(0.3)
+        await _wait_pending(approvals)
+        await _wait_approval_message(bot)
         assert (999, "سلام") not in bot.sent  # هنوز اجرا نشده
         await approvals.resolve(1, True, approver_id=111)
         result = await task
@@ -132,7 +159,8 @@ async def test_failed_sensitive_action_writes_failed_audit(settings, tmp_path):
     bot.pin_chat_message = failing_pin
     async with Client(mcp) as client:
         task = asyncio.create_task(client.call_tool("pin_message", {"chat_id": -100, "message_id": 5}))
-        await asyncio.sleep(0.3)
+        await _wait_pending(approvals)
+        await _wait_approval_message(bot)
         await approvals.resolve(1, True, approver_id=111)
         result = await task
         assert "خطا" in result.data
