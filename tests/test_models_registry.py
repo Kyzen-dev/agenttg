@@ -59,7 +59,8 @@ def test_openai_compatible_keyless(tmp_path, monkeypatch):
     s.models.utility = "openai-compatible:qwen"
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     model = build_utility_model(s)
-    assert isinstance(model, ChatOpenAI)
+    main = model.runnable if hasattr(model, "runnable") else model
+    assert isinstance(main, ChatOpenAI)
 
 
 def test_main_model_supports_bind_tools_with_retry_and_fallbacks(tmp_path, monkeypatch):
