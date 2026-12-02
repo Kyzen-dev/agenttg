@@ -1,4 +1,3 @@
-from fastapi.testclient import TestClient
 
 from agenttg.telegram.image_handlers import on_image
 from tests.test_telegram_handlers import FakeBot, make_deps
@@ -16,7 +15,7 @@ async def test_image_command_success(settings, tmp_path, monkeypatch):
     deps = make_deps(settings)
     bot = FakeBot()
     await on_image(deps, 111, 111, "a blue kite", bot)
-    assert any("🎨" in t for _, t, _ in bot.sent)
+    assert any("🎨" in (caption or "") for _, _, caption in bot.photos)
 
 
 async def test_image_command_missing_text(settings):

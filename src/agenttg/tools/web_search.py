@@ -27,7 +27,7 @@ def _format(items: list[dict]) -> str:
 
 
 async def _tavily(query: str, max_results: int, api_key: str, client_factory) -> str:
-    async with client_factory(timeout=15) as client:
+    async with client_factory(timeout=8) as client:
         for attempt in (1, 2):
             resp = await client.post(
                 TAVILY_URL,
@@ -40,7 +40,7 @@ async def _tavily(query: str, max_results: int, api_key: str, client_factory) ->
             return _format(resp.json().get("results", []))
 
 
-async def _ddg(query: str, max_results: int, timeout: float = 15) -> str:
+async def _ddg(query: str, max_results: int, timeout: float = 8) -> str:
     def _run() -> str:
         return _format(DDGS().text(query, max_results=max_results))
 
@@ -51,7 +51,7 @@ def web_search_tool(settings: ToolSettings, client_factory=httpx.AsyncClient) ->
     @tool
     async def web_search(query: str, max_results: int = 5) -> str:
         """جستجوی اینترنت برای اطلاعات به‌روز (خبر، قیمت، رویداد، منابع). خروجی شامل عنوان، لینک و خلاصهٔ هر نتیجه است."""
-        max_results = max(1, min(max_results, 10))
+        max_results = max(1, min(max_results, 3))
         api_key = settings.tavily_api_key
         if api_key:
             try:

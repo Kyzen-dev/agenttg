@@ -66,6 +66,18 @@ def memory_keyboard(facts: list[MemoryFact]) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(rows)
 
 
+def voice_choice_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("🎙 ویس → متن", callback_data="voice:stt"),
+                InlineKeyboardButton("🗣 متن → صدا", callback_data="voice:tts"),
+            ],
+            back_row(),
+        ]
+    )
+
+
 def retry_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([[InlineKeyboardButton("🔁 تلاش مجدد", callback_data="retry:last")]])
 

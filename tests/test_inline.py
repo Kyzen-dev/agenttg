@@ -33,7 +33,7 @@ async def test_inline_empty_query_returns_guide(settings):
     bot = InlineBot()
     await on_inline_query(deps, _query("   "), bot)
     _, results, _ = bot.answered
-    assert len(results) == 1
+    assert len(results) == 2
     assert "راهنما" in results[0].title
 
 

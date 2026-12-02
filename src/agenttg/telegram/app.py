@@ -23,7 +23,7 @@ from agenttg.telegram.document_handlers import on_docs, on_document, on_forgetdo
 from agenttg.telegram.history_handlers import on_history
 from agenttg.telegram.image_handlers import on_image
 from agenttg.telegram.inline_handlers import on_inline_query
-from agenttg.telegram.keyboards import back_row, settings_keyboard, start_keyboard
+from agenttg.telegram.keyboards import back_row, settings_keyboard, start_keyboard, voice_choice_keyboard
 from agenttg.telegram.reminder_handlers import on_cancel_reminder, on_reminders
 from agenttg.telegram.tts_handlers import VOICES, on_tts, tts_model_keyboard
 from agenttg.telegram_actions.approvals import ApprovalManager
@@ -320,8 +320,10 @@ async def _on_callback(update, context):
     elif data == "nav:tts":
         await _safe_edit(
             query,
-            "🎙 برای تولید صدا: /tts متن فارسی را بفرست.\nبرای ویس به متن: /voice auto و سپس ویس بفرست.",
-            reply_markup=InlineKeyboardMarkup([back_row()]),
+            "🎙 دو کار جداگانه:\n"
+            "• ویس → متن: /voice auto و سپس ویس بفرست\n"
+            "• متن → صدا: /tts متن فارسی",
+            reply_markup=voice_choice_keyboard(),
         )
     elif data == "nav:settings":
         await _safe_edit(query, 
@@ -359,7 +361,12 @@ async def _on_callback(update, context):
             await query.answer("این یادآور پیدا نشد", show_alert=True)
         text, markup = await on_reminders(deps, uid, context.bot)
         await _safe_edit(query, text, reply_markup=markup)
-    elif data == "mem:add":
+    elif data == "voice:stt":
+        await _safe_edit(query, "🎙 ویس کوتاه بفرست تا متن آن را نشان دهم. سپس در همان چت گفتگو را ادامه میدهیم.", reply_markup=voice_choice_keyboard())
+    elif data == "voice:tts":
+        await _safe_edit(query, "🗣 متن فارسی بنویس و بفرست تا به صدا تبدیل کنم: /tts متن تو", reply_markup=voice_choice_keyboard())
+    elif data == "docs:upload":
+        await _safe_edit(query, "📚 PDF، TXT یا DOCX بفرست تا ذخیره و قابل جستجو شود.\nسپس بپرس: «در سند چه آمده؟»", reply_markup=InlineKeyboardMarkup([back_row()]))
         deps.user_state.setdefault(uid, {})["awaiting_memory"] = True
         await _safe_edit(query, "🧠 واقعیت جدید را بنویس تا در حافظه ذخیره کنم.", reply_markup=InlineKeyboardMarkup([back_row()]))
     elif data.startswith("tts:model:") or data.startswith("tts:voice:"):

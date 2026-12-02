@@ -6,7 +6,12 @@ import logging
 from uuid import uuid4
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from telegram import InlineQueryResultArticle, InputTextMessageContent
+from telegram import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    InlineQueryResultArticle,
+    InputTextMessageContent,
+)
 
 from agenttg.agent import Deps
 from agenttg.models_registry import build_main_model
@@ -42,6 +47,18 @@ async def _direct_answer(deps: Deps, text: str, user_id: int) -> str:
     return response.content
 
 
+def _docs_article() -> InlineQueryResultArticle:
+    return InlineQueryResultArticle(
+        id=uuid4().hex,
+        title="جستجو در اسناد من",
+        description="سند بفرست یا از اسناد قبلی سؤال بپرس",
+        input_message_content=InputTextMessageContent(message_text="📚 جستجو در اسناد"),
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("📤 ارسال سند", callback_data="docs:upload")]]
+        ),
+    )
+
+
 async def on_inline_query(deps: Deps, query, bot) -> None:
     text = (query.query or "").strip()
     logger.info("inline query from %s: %s", query.from_user.id, text[:120])
@@ -61,7 +78,9 @@ async def on_inline_query(deps: Deps, query, bot) -> None:
                 "راهنمای استفاده",
                 "بعد از @FjAgentbot سؤالت را بنویس؛ مثلاً: @FjAgentbot آخرین خبرهای AI",
                 "سؤالت را بپرس",
-            )],
+            ),
+            _docs_article(),
+            ],
             cache_time=0,
         )
         return
@@ -74,7 +93,7 @@ async def on_inline_query(deps: Deps, query, bot) -> None:
             answer = "".join(b.get("text", "") for b in answer if isinstance(b, dict))
         if len(answer) > 3500:
             answer = answer[:3500] + "…"
-        await bot.answer_inline_query(query.id, [_article("پاسخ دستیار", answer)], cache_time=0)
+        await bot.answer_inline_query(query.id, [_article("پاسخ دستیار", answer), _docs_article()], cache_time=0)
     except TimeoutError:
         await bot.answer_inline_query(
             query.id,

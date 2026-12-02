@@ -24,6 +24,11 @@ class FakeBot:
     async def send_chat_action(self, chat_id, action, **kw):
         return None
 
+    async def send_photo(self, chat_id, photo, caption=None, **kw):
+        self.photos.append((chat_id, photo, caption))
+
+    photos: list = []
+
 
 class FakeGraph:
     def __init__(self, tokens=("سلام ", "دنیا"), error=None):
