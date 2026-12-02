@@ -75,7 +75,9 @@ def test_openai_compatible_has_native_retries(tmp_path, monkeypatch):
     s.models.base_url = "http://localhost:11434/v1"
     s.models.utility = "openai-compatible:qwen"
     model = build_utility_model(s)
-    assert model.max_retries == 2
+    main = model.runnable if hasattr(model, "runnable") else model
+    assert isinstance(main, ChatOpenAI)
+    assert main.max_retries == 2
 
 
 def test_numes_prefix_uses_numes_url_and_key(tmp_path, monkeypatch):
