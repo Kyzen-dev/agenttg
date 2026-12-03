@@ -74,7 +74,7 @@ def voice_choice_keyboard() -> InlineKeyboardMarkup:
                 InlineKeyboardButton("🗣 متن → صدا", callback_data="tts:text"),
             ],
             [
-                InlineKeyboardButton("🎨 متن → تصویر", callback_data="image:text"),
+                InlineKeyboardButton("🎬 استودیو تصویر", callback_data="studio:open"),
                 InlineKeyboardButton("◀ بازگشت", callback_data="nav:start"),
             ],
         ]

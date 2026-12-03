@@ -33,7 +33,7 @@ async def test_pending_image_text_generates_without_graph(settings, monkeypatch)
             pass
 
         async def generate(self, prompt, model="gpt-image-2.5", size="512x512"):
-            assert prompt == "a kite"
+            assert prompt.startswith("a kite")
             return b"PNG"
 
     monkeypatch.setattr("agenttg.telegram.image_handlers.ImageClient", FakeImages)

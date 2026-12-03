@@ -15,11 +15,11 @@ async def test_image_command_success(settings, tmp_path, monkeypatch):
     deps = make_deps(settings)
     bot = FakeBot()
     await on_image(deps, 111, 111, "a blue kite", bot)
-    assert any("🎨" in (caption or "") for _, _, caption in bot.photos)
+    assert any("🎬" in (caption or "") for _, _, caption in bot.photos)
 
 
 async def test_image_command_missing_text(settings):
     deps = make_deps(settings)
     bot = FakeBot()
     await on_image(deps, 111, 111, "", bot)
-    assert any("/image" in t for _, t, _ in bot.sent)
+    assert any("🎬" in t for _, t, _ in bot.sent)

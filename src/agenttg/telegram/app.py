@@ -21,7 +21,15 @@ from agenttg.telegram import handlers as h
 from agenttg.telegram.auth import AuthMiddleware, is_admin
 from agenttg.telegram.document_handlers import on_docs, on_document, on_forgetdoc
 from agenttg.telegram.history_handlers import on_history
-from agenttg.telegram.image_handlers import on_image, on_pending_image
+from agenttg.telegram.image_handlers import (
+    on_image,
+    on_pending_image,
+    on_studio,
+    on_studio_generate,
+    on_studio_set,
+    studio_keyboard,
+    studio_text,
+)
 from agenttg.telegram.inline_handlers import on_inline_query
 from agenttg.telegram.keyboards import back_row, settings_keyboard, start_keyboard, voice_choice_keyboard
 from agenttg.telegram.reminder_handlers import on_cancel_reminder, on_reminders
@@ -129,6 +137,11 @@ async def _cmd_history(update, context):
 async def _cmd_image(update, context):
     deps = context.bot_data["deps"]
     await on_image(deps, update.effective_user.id, update.effective_chat.id, " ".join(context.args or []), context.bot)
+
+
+async def _cmd_studio(update, context):
+    deps = context.bot_data["deps"]
+    await on_studio(deps, update.effective_user.id, update.effective_chat.id, context.bot)
 
 
 async def _cmd_docs(update, context):
@@ -381,10 +394,19 @@ async def _on_callback(update, context):
     elif data == "image:text":
         deps.user_state.setdefault(uid, {})["awaiting_image"] = True
         await _safe_edit(query, "🎨 توصیف تصویر را بفرست تا بسازم.", reply_markup=InlineKeyboardMarkup([back_row()]))
-    elif data == "voice:stt":
-        await _safe_edit(query, "🎙 ویس کوتاه بفرست تا متن آن را نشان دهم.", reply_markup=voice_choice_keyboard())
     elif data == "docs:upload":
         await _safe_edit(query, "📚 PDF، TXT یا DOCX بفرست تا ذخیره و قابل جستجو شود.\nسپس بپرس: «در سند چه آمده؟»", reply_markup=InlineKeyboardMarkup([back_row()]))
+    elif data == "studio:open":
+        await on_studio(deps, uid, chat_id, context.bot)
+    elif data.startswith("studio:"):
+        key = data.split(":", 1)[1]
+        if key == "generate":
+            await on_studio_generate(deps, uid, context.bot)
+            await _safe_edit(query, "🎬 فقط توصیف تصویر را بفرست تا بسازم.", reply_markup=InlineKeyboardMarkup([back_row()]))
+        else:
+            await on_studio_set(deps, uid, key, None, context.bot)
+            state = deps.user_state.setdefault(uid, {})
+            await _safe_edit(query, studio_text(state), reply_markup=studio_keyboard(state))
     elif data == "mem:add":
         deps.user_state.setdefault(uid, {})["awaiting_memory"] = True
         await _safe_edit(query, "🧠 واقعیت جدید را بنویس تا در حافظه ذخیره کنم.", reply_markup=InlineKeyboardMarkup([back_row()]))
@@ -457,6 +479,7 @@ def build_application(settings: Settings, deps) -> Application:
     app.add_handler(CommandHandler("docs", _cmd_docs))
     app.add_handler(CommandHandler("forgetdoc", _cmd_forgetdoc))
     app.add_handler(CommandHandler("image", _cmd_image))
+    app.add_handler(CommandHandler("studio", _cmd_studio))
     app.add_handler(MessageHandler(filters.Document.ALL, _on_document))
     app.add_handler(InlineQueryHandler(_on_inline_query))
     app.add_handler(CallbackQueryHandler(_on_callback))
