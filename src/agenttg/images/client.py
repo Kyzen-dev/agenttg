@@ -18,7 +18,7 @@ class ImageClient:
         self.settings = settings
         self.factory = client_factory
 
-    async def generate(self, prompt: str, model: str = "gpt-image-2.5", size: str = "512x512") -> bytes:
+    async def generate(self, prompt: str, model: str = "gpt-image-2.5", size: str = "512x512", n: int = 1) -> list[bytes]:
         api_key = os.environ.get("HYPER_API_KEY") or ""
         if not api_key:
             raise ImageError("کلید HyperAPI تنظیم نشده است")
@@ -28,16 +28,22 @@ class ImageClient:
                 resp = await client.post(
                     url,
                     headers={"Authorization": f"Bearer {api_key}"},
-                    json={"model": model, "prompt": prompt, "n": 1, "size": size},
+                    json={"model": model, "prompt": prompt, "n": max(1, min(n, 4)), "size": size},
                 )
                 resp.raise_for_status()
-                data = resp.json()["data"][0]
-                if "b64_json" in data:
-                    return base64.b64decode(data["b64_json"])
-                if "url" in data:
-                    image = await client.get(data["url"])
-                    image.raise_for_status()
-                    return image.content
+                data = resp.json()["data"]
+                images = []
+                for item in data:
+                    if "b64_json" in item:
+                        images.append(base64.b64decode(item["b64_json"]))
+                    elif "url" in item:
+                        image = await client.get(item["url"])
+                        image.raise_for_status()
+                        images.append(image.content)
+                if not images:
+                    raise ImageError("پاسخ تصویر نامعتبر است")
+                return images
+        except ImageError:
+            raise
         except Exception as exc:
             raise ImageError(f"تولید تصویر ناموفق بود: {type(exc).__name__}") from exc
-        raise ImageError("پاسخ تصویر نامعتبر است")

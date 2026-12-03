@@ -7,48 +7,59 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 from agenttg.agent import Deps
 from agenttg.images.client import ImageClient, ImageError
+from agenttg.images.prompt_engineering import engineer_image_prompt
 
 GENRES = ["cinematic", "anime", "product", "minimal"]
-GENRE_FA = {
-    "cinematic": "سینمایی",
-    "anime": "انیمه",
-    "product": "محصول",
-    "minimal": "مینیمال",
-}
+GENRE_FA = {"cinematic": "سینمایی", "anime": "انیمه", "product": "محصول", "minimal": "مینیمال"}
 LIGHTS = ["golden", "neon", "moody"]
 LIGHT_FA = {"golden": "نور طلایی", "neon": "نئون", "moody": "نور دراماتیک"}
 ASPECTS = ["1:1", "9:16", "16:9"]
 SIZES = {"1:1": "512x512", "9:16": "576x1024", "16:9": "1024x576"}
-DEFAULT_STUDIO = {"genre": "cinematic", "light": "golden", "aspect": "1:1"}
+DEFAULT_STUDIO = {"genre": "cinematic", "light": "golden", "aspect": "1:1", "n": 1}
 
 
 def _state(deps: Deps, user_id: int) -> dict:
     st = deps.user_state.setdefault(user_id, {})
     st.setdefault("studio", dict(DEFAULT_STUDIO))
+    st.setdefault("image_studio", st["studio"])
     return st
 
 
+def _studio(s: dict) -> dict:
+    return {**DEFAULT_STUDIO, **s}
+
+
 def studio_text(state: dict) -> str:
-    s = state["studio"]
+    s = _studio(state["studio"])
     return (
         "🎬 استودیو تصویر سینمایی\n\n"
         f"ژانر: {GENRE_FA[s['genre']]}\n"
         f"نورپردازی: {LIGHT_FA[s['light']]}\n"
-        f"نسبت: {s['aspect']}\n\n"
+        f"نسبت: {s['aspect']} · تعداد: {s['n']}\n\n"
         "همین تنظیمات را دکمهها تغییر میدهند، سپس «بساز» را بزن و فقط توصیفت را بنویس."
     )
 
 
+def istudio_text(state: dict) -> str:
+    return studio_text({"studio": state})
+
+
 def studio_keyboard(state: dict) -> InlineKeyboardMarkup:
-    s = state["studio"]
+    s = _studio(state["studio"])
     return InlineKeyboardMarkup(
         [
             [InlineKeyboardButton(f"ژانر: {GENRE_FA[s['genre']]}", callback_data="studio:genre")],
             [InlineKeyboardButton(f"نور: {LIGHT_FA[s['light']]}", callback_data="studio:light")],
             [InlineKeyboardButton(f"نسبت: {s['aspect']}", callback_data="studio:aspect")],
-            [InlineKeyboardButton("🎬 بساز", callback_data="studio:generate")],
+            [InlineKeyboardButton(f"تعداد: {s['n']}", callback_data="istudio:n")],
+            [InlineKeyboardButton("🎬 بساز", callback_data="istudio:generate")],
+            [InlineKeyboardButton("◀ بازگشت", callback_data="nav:start")],
         ]
     )
+
+
+def istudio_keyboard(state: dict) -> InlineKeyboardMarkup:
+    return studio_keyboard({"studio": state})
 
 
 async def on_studio(deps: Deps, user_id: int, chat_id: int, bot) -> None:
@@ -56,10 +67,10 @@ async def on_studio(deps: Deps, user_id: int, chat_id: int, bot) -> None:
     await bot.send_message(chat_id, studio_text(state), reply_markup=studio_keyboard(state))
 
 
-async def on_studio_set(deps: Deps, user_id: int, key: str, value: str | None, bot) -> None:
-    state = _state(deps, user_id)
-    studio = state["studio"]
-    if key == "genre":
+def _apply_studio_set(studio: dict, key: str, value: str | None = None) -> None:
+    if key in ("n", "istudio:n"):
+        studio["n"] = studio.get("n", 1) % 4 + 1
+    elif key == "genre":
         studio["genre"] = GENRES[(GENRES.index(studio["genre"]) + 1) % len(GENRES)]
     elif key == "light":
         studio["light"] = LIGHTS[(LIGHTS.index(studio["light"]) + 1) % len(LIGHTS)]
@@ -72,13 +83,31 @@ async def on_studio_set(deps: Deps, user_id: int, key: str, value: str | None, b
             studio["light"] = value
         else:
             studio["aspect"] = value
-    return None
+
+
+async def on_studio_set(deps: Deps, user_id: int, key: str, value: str | None, bot) -> None:
+    state = _state(deps, user_id)
+    studio = state["studio"]
+    _apply_studio_set(studio, key, value)
+    state["image_studio"] = studio
+
+
+async def on_istudio_set(deps: Deps, user_id: int, key: str, bot) -> None:
+    state = deps.user_state.setdefault(user_id, {})
+    studio = state.get("studio") or state.get("image_studio") or dict(DEFAULT_STUDIO)
+    _apply_studio_set(studio, key, None)
+    state["studio"] = studio
+    state["image_studio"] = studio
 
 
 async def on_studio_generate(deps: Deps, user_id: int, bot) -> None:
     state = _state(deps, user_id)
     state["awaiting_image"] = True
-    return None
+    state["image_engineered"] = True
+
+
+async def on_istudio_generate(deps: Deps, user_id: int, bot) -> None:
+    await on_studio_generate(deps, user_id, bot)
 
 
 def _enhance(prompt: str, genre: str, light: str) -> str:
@@ -91,7 +120,8 @@ async def on_pending_image(deps, user_id: int, bot) -> bool:
         return False
     prompt = state.pop("image_prompt", "")
     state.pop("awaiting_image", None)
-    studio = state.get("studio", DEFAULT_STUDIO)
+    engineered = state.pop("image_engineered", False)
+    studio = _studio(state.get("studio", DEFAULT_STUDIO))
     await on_image(
         deps,
         user_id,
@@ -101,6 +131,8 @@ async def on_pending_image(deps, user_id: int, bot) -> bool:
         genre=studio["genre"],
         light=studio["light"],
         aspect=studio["aspect"],
+        n=studio["n"],
+        engineer=engineered,
     )
     return True
 
@@ -114,6 +146,8 @@ async def on_image(
     genre: str = "cinematic",
     light: str = "golden",
     aspect: str = "1:1",
+    n: int = 1,
+    engineer: bool = False,
 ) -> None:
     prompt = (prompt or "").strip()
     if not prompt:
@@ -122,21 +156,41 @@ async def on_image(
     genre = genre if genre in GENRES else "cinematic"
     light = light if light in LIGHTS else "golden"
     aspect = aspect if aspect in ASPECTS else "1:1"
+    n = max(1, min(n, 4))
     await bot.send_chat_action(chat_id, "upload_photo")
+    if engineer:
+        prompt = await engineer_image_prompt(
+            prompt, genre=genre, light=light, aspect=aspect, settings=deps.settings
+        )
+    else:
+        prompt = _enhance(prompt, genre, light)
     try:
-        png = await ImageClient(deps.settings).generate(
-            _enhance(prompt, genre, light),
+        images = await ImageClient(deps.settings).generate(
+            prompt,
+            deps.settings.models.image_model,
+            SIZES[aspect],
+            n=n,
+        )
+    except TypeError as exc:
+        if "unexpected keyword argument 'n'" not in str(exc):
+            raise
+        images = await ImageClient(deps.settings).generate(
+            prompt,
             deps.settings.models.image_model,
             SIZES[aspect],
         )
     except ImageError as exc:
         await bot.send_message(chat_id, f"🎬 {exc}")
         return
-    await bot.send_photo(
-        chat_id,
-        BytesIO(png),
-        caption=f"🎬 {prompt[:150]}\n{GENRE_FA[genre]} · {LIGHT_FA[light]} · {aspect}",
-        reply_markup=InlineKeyboardMarkup(
+    if not isinstance(images, (list, tuple)):
+        images = [images]
+    for i, png in enumerate(images):
+        markup = InlineKeyboardMarkup(
             [[InlineKeyboardButton("🎛 استودیو", callback_data="studio:open")]]
-        ),
-    )
+        ) if i == len(images) - 1 else None
+        await bot.send_photo(
+            chat_id,
+            BytesIO(png),
+            caption=f"🎬 {prompt[:120]}\n{GENRE_FA[genre]} · {LIGHT_FA[light]} · {aspect} · {i + 1}/{len(images)}",
+            reply_markup=markup,
+        )

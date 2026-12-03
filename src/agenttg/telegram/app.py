@@ -22,7 +22,12 @@ from agenttg.telegram.auth import AuthMiddleware, is_admin
 from agenttg.telegram.document_handlers import on_docs, on_document, on_forgetdoc
 from agenttg.telegram.history_handlers import on_history
 from agenttg.telegram.image_handlers import (
+    DEFAULT_STUDIO,
+    istudio_keyboard,
+    istudio_text,
     on_image,
+    on_istudio_generate,
+    on_istudio_set,
     on_pending_image,
     on_studio,
     on_studio_generate,
@@ -34,6 +39,14 @@ from agenttg.telegram.inline_handlers import on_inline_query
 from agenttg.telegram.keyboards import back_row, settings_keyboard, start_keyboard, voice_choice_keyboard
 from agenttg.telegram.reminder_handlers import on_cancel_reminder, on_reminders
 from agenttg.telegram.tts_handlers import VOICES, on_pending_tts, on_tts, tts_model_keyboard
+from agenttg.telegram.voice_studio_handlers import (
+    on_voice_studio,
+    on_voice_studio_generate,
+    on_voice_studio_set,
+    on_voice_studio_stt,
+    voice_studio_keyboard,
+    voice_studio_text,
+)
 from agenttg.telegram_actions.approvals import ApprovalManager
 from agenttg.telegram_actions.audit import AuditLog
 from agenttg.telegram_actions.journal import MessageJournal
@@ -137,6 +150,11 @@ async def _cmd_history(update, context):
 async def _cmd_image(update, context):
     deps = context.bot_data["deps"]
     await on_image(deps, update.effective_user.id, update.effective_chat.id, " ".join(context.args or []), context.bot)
+
+
+async def _cmd_voicestudio(update, context):
+    deps = context.bot_data["deps"]
+    await on_voice_studio(deps, update.effective_user.id, update.effective_chat.id, context.bot)
 
 
 async def _cmd_studio(update, context):
@@ -339,6 +357,34 @@ async def _on_callback(update, context):
         await _safe_edit(query, text, reply_markup=markup)
     elif data == "nav:briefing":
         await send_briefing(deps, uid, context.bot)
+    elif data == "nav:docs":
+        text, _ = await on_docs(deps, uid)
+        await _safe_edit(query, text, reply_markup=InlineKeyboardMarkup([back_row()]))
+    elif data == "vstudio:open":
+        await on_voice_studio(deps, uid, chat_id, context.bot)
+    elif data.startswith("vstudio:"):
+        key = data.split(":", 1)[1]
+        if key == "history":
+            await on_history(deps, chat_id, context.bot)
+        else:
+            if key == "stt":
+                await on_voice_studio_stt(deps, uid, context.bot)
+                await _safe_edit(query, "🎙 ویس کوتاه بفرست تا متن آن را نشان دهم.", reply_markup=voice_studio_keyboard(deps.user_state[uid]))
+            elif key == "tts":
+                await on_voice_studio_generate(deps, uid, context.bot)
+                await _safe_edit(query, "🗣 متن فارسی را بفرست تا به صدا تبدیل کنم.", reply_markup=voice_studio_keyboard(deps.user_state[uid]))
+            else:
+                await on_voice_studio_set(deps, uid, key, context.bot)
+                await _safe_edit(query, voice_studio_text(deps.user_state[uid]), reply_markup=voice_studio_keyboard(deps.user_state[uid]))
+    elif data.startswith("istudio:"):
+        key = data.split(":", 1)[1]
+        if key == "generate":
+            await on_istudio_generate(deps, uid, context.bot)
+            await _safe_edit(query, "🎬 فقط توصیف تصویر را بفرست تا بسازم.", reply_markup=InlineKeyboardMarkup([back_row()]))
+        else:
+            await on_istudio_set(deps, uid, key, context.bot)
+            state = deps.user_state.setdefault(uid, {}).get("studio", DEFAULT_STUDIO)
+            await _safe_edit(query, istudio_text(state), reply_markup=istudio_keyboard(state))
     elif data == "nav:tts":
         await _safe_edit(
             query,
@@ -480,6 +526,7 @@ def build_application(settings: Settings, deps) -> Application:
     app.add_handler(CommandHandler("forgetdoc", _cmd_forgetdoc))
     app.add_handler(CommandHandler("image", _cmd_image))
     app.add_handler(CommandHandler("studio", _cmd_studio))
+    app.add_handler(CommandHandler("voicestudio", _cmd_voicestudio))
     app.add_handler(MessageHandler(filters.Document.ALL, _on_document))
     app.add_handler(InlineQueryHandler(_on_inline_query))
     app.add_handler(CallbackQueryHandler(_on_callback))

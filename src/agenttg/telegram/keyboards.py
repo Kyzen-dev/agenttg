@@ -21,7 +21,11 @@ def start_keyboard(public_url: str | None = None) -> InlineKeyboardMarkup:
             [first, InlineKeyboardButton("⚙️ تنظیمات", callback_data="nav:settings")],
             [
                 InlineKeyboardButton("🧠 حافظه", callback_data="nav:memory"),
-                InlineKeyboardButton("🎙 استودیوی صدا", callback_data="nav:tts"),
+                InlineKeyboardButton("📚 اسناد", callback_data="nav:docs"),
+            ],
+            [
+                InlineKeyboardButton("🎙 استودیوی صدا", callback_data="vstudio:open"),
+                InlineKeyboardButton("🎬 استودیوی تصویر", callback_data="studio:open"),
             ],
             [
                 InlineKeyboardButton("⏰ یادآورها", callback_data="nav:reminders"),

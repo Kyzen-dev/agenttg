@@ -29,7 +29,10 @@ function Start-Tunnel {
     Start-Process cloudflared -ArgumentList "tunnel", "--url", "http://127.0.0.1:8766", "--no-autoupdate" `
         -WorkingDirectory $root -RedirectStandardOutput $log -RedirectStandardError $log
 }
+# Stable Mini App domain: https://faramarzky.loc.cc
 function Sync-TunnelUrl {
+    $cfgPath = "$root\config.yaml"
+    if (Select-String -Path $cfgPath -Pattern 'faramarzky\.loc\.cc' -Quiet) { return }
     if (-not (Test-Path $log)) { return }
     $match = Select-String -Path $log -Pattern 'https://[a-z0-9-]+\.trycloudflare\.com' | Select-Object -Last 1
     if (-not $match) { return }
