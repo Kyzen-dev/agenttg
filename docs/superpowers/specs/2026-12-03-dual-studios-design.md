@@ -19,6 +19,7 @@
 - `deps.user_state[user_id]["image_studio"]`: `{genre, light, aspect, n}`.
 - callback namespaceها: `vstudio:*` و `istudio:*`؛ namespace قدیمی `studio:*` برای سازگاری باقی میماند.
 - توابع اصلی در `telegram/voice_studio_handlers.py` و `telegram/image_handlers.py` قرار میگیرند.
+- `src/agenttg/images/prompt_engineering.py` پرامپت ضعیف کاربر را به توصیف حرفهای تصویر تبدیل میکند (subject، ترکیب، نور، لنز، رنگ، محدودیتها)؛ در شکست مدل، الگوی تعیینشدهٔ فارسی fallback است.
 - `ImageClient.generate(prompt, model, size, n)` لیستی از بایتهای تصویر برمیگرداند.
 
 ## جریان صدا
@@ -33,13 +34,14 @@
 
 1. `/studio` → کارت استودیو + دکمهها (ژانر/نور/نسبت/تعداد/بساز).
 2. تنظیمات با `istudio:*` تغییر و همان پیام ویرایش میشود.
-3. `istudio:generate` → state `awaiting_image` و پرامپت تقویت شده.
+3. `istudio:generate` → state `awaiting_image` و پرامپت ابتدا توسط لایهٔ Prompt Engineer تقویت میشود.
 4. مدل Hyper `gpt-image-2.5`، `n` برابر تعداد نمونه؛ خروجی ۱–۴ عکس با caption و دکمهها.
 
 ## تست
 
 - تست کیبوردها و چرخش تنظیمات.
 - جریان pending متن→صدا و متن→تصویر.
+- مهندسی پرامپت: پرامپت کوتاه «گربه» → توصیف غنی با عناصر subject/composition/light/lens/color و fallback در شکست LLM.
 - `n=2` و ارسال چند عکس.
 - قیمت/لایسنس Hyper و Cilla مستند میشود.
 
