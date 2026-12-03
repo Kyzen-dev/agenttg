@@ -67,7 +67,7 @@ async def on_voice_studio_generate(deps: Deps, user_id: int, bot) -> None:
     studio = voice_studio_state(deps, user_id)
     state = deps.user_state.setdefault(user_id, {})
     state["awaiting_tts"] = True
-    state["tts_text_pending"] = True
+    state.pop("awaiting_image", None)
     state["tts_model"] = studio["model"]
     state["tts_voice"] = studio["voice"]
 

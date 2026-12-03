@@ -21,5 +21,5 @@ def test_stable_domain_in_config(tmp_path, monkeypatch):
 
 def test_watchdog_does_not_overwrite_stable_domain():
     text = Path("scripts/watchdog.ps1").read_text(encoding="utf-8")
-    assert "faramarzky.loc.cc" in text
-    assert "trycloudflare.com" in text
+    assert "faramarzky\\.loc\\.cc' -Quiet" in text
+    assert "cloudflared tunnel (--url|run)" in text

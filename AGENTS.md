@@ -44,6 +44,7 @@ uv run python scripts/benchmark_stt.py --samples data/stt-samples --engines cill
 - `telegram/tts_handlers.py` — `/tts` با انتخاب Mini/Lite و صدا (بدون Mini App)؛ `handlers.on_memory_text` برای `/memory → ➕`.
 - `docs/` — `extract.py` (TXT/PDF/DOCX) و `store.py` (chunkها در SQLite، جستجو و نقل قول بر اساس صفحه، جداسازی user_id).
 - `tools/document_tools.py` + `telegram/document_handlers.py` — ابزار `search_document` و دستورات `/docs` و `/forgetdoc`.
+- `images/client.py` — متد `edit` با image-to-image (`input_references` در `/images/generations`)؛ پرامپت قبل از مدل توسط `prompt_engineering.py` تقویت میشود.
 - `scripts/watchdog.ps1` — هر ۶۰ ثانیه AgentTg/Cilla/Cloudflare را چک و restart می‌کند و URL تونل را با `update_miniapp_url.py` اصلاح می‌کند.
 
 ## Critical constraints

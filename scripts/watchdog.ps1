@@ -46,7 +46,7 @@ function Sync-TunnelUrl {
 while ($true) {
     Start-AgentTg
     if (-not (Test-CillaUp)) { Start-Cilla }
-    $tunnelRunning = [bool](Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'cloudflared tunnel --url' })
+    $tunnelRunning = [bool](Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'cloudflared tunnel (--url|run)' })
     if (-not $tunnelRunning -or -not (Test-WebAppUp)) { Start-Tunnel }
     Sync-TunnelUrl
     Start-Sleep -Seconds 60

@@ -42,6 +42,6 @@ async def test_voice_studio_generate_and_stt_set_pending(settings):
     bot = FakeBot()
     await on_voice_studio_generate(deps, 111, bot)
     assert deps.user_state[111]["awaiting_tts"] is True
-    assert deps.user_state[111]["tts_text_pending"] is True
+    assert "tts_text_pending" not in deps.user_state[111]
     await on_voice_studio_stt(deps, 111, bot)
     assert deps.user_state[111]["awaiting_stt_text"] is True

@@ -53,6 +53,7 @@ def studio_keyboard(state: dict) -> InlineKeyboardMarkup:
             [InlineKeyboardButton(f"نسبت: {s['aspect']}", callback_data="studio:aspect")],
             [InlineKeyboardButton(f"تعداد: {s['n']}", callback_data="istudio:n")],
             [InlineKeyboardButton("🎬 بساز", callback_data="istudio:generate")],
+            [InlineKeyboardButton("🖼 ویرایش عکس من", callback_data="istudio:edit")],
             [InlineKeyboardButton("◀ بازگشت", callback_data="nav:start")],
         ]
     )
@@ -103,6 +104,7 @@ async def on_istudio_set(deps: Deps, user_id: int, key: str, bot) -> None:
 async def on_studio_generate(deps: Deps, user_id: int, bot) -> None:
     state = _state(deps, user_id)
     state["awaiting_image"] = True
+    state.pop("awaiting_tts", None)
     state["image_engineered"] = True
 
 
@@ -114,7 +116,51 @@ def _enhance(prompt: str, genre: str, light: str) -> str:
     return f"{prompt.strip()} — {GENRE_FA[genre]}، {LIGHT_FA[light]}، جزئیات بالا، ترکیب حرفه ای"
 
 
-async def on_pending_image(deps, user_id: int, bot) -> bool:
+async def _enhance_prompt(prompt: str, genre: str, light: str, aspect: str, settings) -> str:
+    engineered = await engineer_image_prompt(prompt, genre=genre, light=light, aspect=aspect, settings=settings)
+    return engineered or _enhance(prompt, genre, light)
+
+
+async def on_image_edit_request(deps: Deps, user_id: int, bot) -> None:
+    deps.user_state.setdefault(user_id, {})["awaiting_image_edit"] = True
+
+
+async def on_image_edit(
+    deps: Deps,
+    user_id: int,
+    chat_id: int,
+    image: bytes,
+    prompt: str,
+    bot,
+) -> None:
+    prompt = (prompt or "").strip()
+    if not prompt:
+        await bot.send_message(chat_id, "🖼 عکست را همراه با یک جمله بفرست تا بدانم چطور ویرایش کنم.")
+        return
+    studio = _studio(deps.user_state.setdefault(user_id, {}).get("studio", DEFAULT_STUDIO))
+    await bot.send_chat_action(chat_id, "upload_photo")
+    try:
+        images = await ImageClient(deps.settings).edit(
+            image,
+            prompt,
+            deps.settings.models.image_model,
+            SIZES[studio["aspect"]],
+            studio["n"],
+        )
+    except ImageError as exc:
+        await bot.send_message(chat_id, f"🖼 {exc}")
+        return
+    for i, png in enumerate(images):
+        markup = InlineKeyboardMarkup([[InlineKeyboardButton("🎛 استودیو", callback_data="studio:open")]]) if i == len(images) - 1 else None
+        await bot.send_photo(
+            chat_id,
+            BytesIO(png),
+            caption=f"🖼 ویرایش: {prompt[:120]}\n{i + 1}/{len(images)}",
+            reply_markup=markup,
+        )
+
+
+async def on_pending_image(deps, user_id: int, bot, chat_id: int | None = None) -> bool:
     state = deps.user_state.get(user_id, {})
     if not state.get("awaiting_image"):
         return False
@@ -125,7 +171,7 @@ async def on_pending_image(deps, user_id: int, bot) -> bool:
     await on_image(
         deps,
         user_id,
-        user_id,
+        chat_id or user_id,
         prompt,
         bot,
         genre=studio["genre"],
@@ -159,9 +205,7 @@ async def on_image(
     n = max(1, min(n, 4))
     await bot.send_chat_action(chat_id, "upload_photo")
     if engineer:
-        prompt = await engineer_image_prompt(
-            prompt, genre=genre, light=light, aspect=aspect, settings=deps.settings
-        )
+        prompt = await _enhance_prompt(prompt, genre, light, aspect, deps.settings)
     else:
         prompt = _enhance(prompt, genre, light)
     try:

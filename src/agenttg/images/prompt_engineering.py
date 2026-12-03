@@ -38,10 +38,10 @@ async def engineer_image_prompt(
     text = (raw or "").strip()
     if not text:
         return _fallback("subject", genre, light, aspect)
-    model = llm or (build_utility_model(settings) if settings is not None else None)
-    if model is None:
-        return _fallback(text, genre, light, aspect)
     try:
+        model = llm or (build_utility_model(settings) if settings is not None else None)
+        if model is None:
+            return _fallback(text, genre, light, aspect)
         response = await model.ainvoke(
             [
                 SystemMessage(SYSTEM),

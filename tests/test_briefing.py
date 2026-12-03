@@ -11,6 +11,24 @@ class FakeSearch:
 
 
 async def test_briefing_contains_today_reminders_and_news(settings, tmp_path, monkeypatch):
+    import jdatetime
+
+    class Holder:
+        def __init__(self, d):
+            self._d = d
+
+        def date(self):
+            return self._d
+
+    seen = []
+
+    def fromgregorian(datetime):
+        seen.append(datetime)
+        return Holder(jdatetime.date(1405, 9, 15 if len(seen) == 1 else 16))
+
+    monkeypatch.setattr("agenttg.briefing.jdatetime.datetime.now", lambda: Holder(jdatetime.date(1405, 9, 15)))
+    monkeypatch.setattr("agenttg.briefing.jdatetime.datetime.fromgregorian", fromgregorian)
+    monkeypatch.setattr("agenttg.briefing._today_jalali", lambda: "۱۵ آذر ۱۴۰۵")
     store = ReminderStore(tmp_path / "r.db")
     await store.setup()
     await store.add(111, 111, "جلسه امروز", time.time() + 3600)

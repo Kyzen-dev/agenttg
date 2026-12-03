@@ -26,6 +26,8 @@ from agenttg.telegram.image_handlers import (
     istudio_keyboard,
     istudio_text,
     on_image,
+    on_image_edit,
+    on_image_edit_request,
     on_istudio_generate,
     on_istudio_set,
     on_pending_image,
@@ -177,6 +179,28 @@ async def _cmd_forgetdoc(update, context):
     await update.message.reply_text("🗑 سند حذف شد." if ok else "سند پیدا نشد.")
 
 
+async def _on_photo(update, context):
+    deps = context.bot_data["deps"]
+    uid = update.effective_user.id
+    state = deps.user_state.get(uid, {})
+    if not state.get("awaiting_image_edit"):
+        await update.message.reply_text("🖼 از دکمهٔ «ویرایش عکس من» در 🎬 استودیو تصویر استفاده کن.")
+        return
+    from pathlib import Path
+    from uuid import uuid4
+
+    path = Path("data/tmp") / f"{uuid4().hex}.jpg"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    photo = update.message.photo[-1]
+    tg_file = await photo.get_file()
+    await tg_file.download_to_drive(path)
+    state.pop("awaiting_image_edit", None)
+    try:
+        await on_image_edit(deps, uid, update.effective_chat.id, path.read_bytes(), update.message.caption or "", context.bot)
+    finally:
+        path.unlink(missing_ok=True)
+
+
 async def _on_document(update, context):
     from pathlib import Path
     from uuid import uuid4
@@ -284,11 +308,11 @@ async def _on_text(update, context):
     uid = update.effective_user.id
     if deps.user_state.get(uid, {}).get("awaiting_tts"):
         deps.user_state[uid]["tts_text"] = text
-        await on_pending_tts(deps, uid, context.bot)
+        await on_pending_tts(deps, uid, context.bot, update.effective_chat.id)
         return
     if deps.user_state.get(uid, {}).get("awaiting_image"):
         deps.user_state[uid]["image_prompt"] = text
-        await on_pending_image(deps, uid, context.bot)
+        await on_pending_image(deps, uid, context.bot, update.effective_chat.id)
         return
     pending = await h.on_memory_text(deps, uid, text)
     if pending is not None:
@@ -381,6 +405,9 @@ async def _on_callback(update, context):
         if key == "generate":
             await on_istudio_generate(deps, uid, context.bot)
             await _safe_edit(query, "🎬 فقط توصیف تصویر را بفرست تا بسازم.", reply_markup=InlineKeyboardMarkup([back_row()]))
+        elif key == "edit":
+            await on_image_edit_request(deps, uid, context.bot)
+            await _safe_edit(query, "🖼 عکست را بفرست و در caption بگو چطور ویرایش کنم.", reply_markup=InlineKeyboardMarkup([back_row()]))
         else:
             await on_istudio_set(deps, uid, key, context.bot)
             state = deps.user_state.setdefault(uid, {}).get("studio", DEFAULT_STUDIO)
@@ -423,22 +450,25 @@ async def _on_callback(update, context):
     elif data.startswith("cancel_reminder:"):
         reminder_id = int(data.split(":", 1)[1])
         ok = await on_cancel_reminder(deps, reminder_id, uid)
-        if ok:
-            await query.answer("🗑 یادآور حذف شد")
-        else:
-            await query.answer("این یادآور پیدا نشد", show_alert=True)
         text, markup = await on_reminders(deps, uid, context.bot)
-        await _safe_edit(query, text, reply_markup=markup)
+        prefix = "🗑 حذف شد.\n\n" if ok else "یادآور پیدا نشد.\n\n"
+        await _safe_edit(query, prefix + text, reply_markup=markup)
     elif data == "voice:stt":
         await _safe_edit(query, "🎙 ویس کوتاه بفرست تا متن آن را نشان دهم. سپس در همان چت گفتگو را ادامه میدهیم.", reply_markup=voice_choice_keyboard())
     elif data == "voice:tts":
-        deps.user_state.setdefault(uid, {})["awaiting_tts"] = True
+        state = deps.user_state.setdefault(uid, {})
+        state["awaiting_tts"] = True
+        state.pop("awaiting_image", None)
         await _safe_edit(query, "🗣 متن فارسی را بفرست تا به صدا تبدیل کنم.", reply_markup=voice_choice_keyboard())
     elif data == "tts:text":
-        deps.user_state.setdefault(uid, {})["awaiting_tts"] = True
+        state = deps.user_state.setdefault(uid, {})
+        state["awaiting_tts"] = True
+        state.pop("awaiting_image", None)
         await _safe_edit(query, "🗣 متن فارسی را بفرست تا به صدا تبدیل کنم.", reply_markup=InlineKeyboardMarkup([back_row()]))
     elif data == "image:text":
-        deps.user_state.setdefault(uid, {})["awaiting_image"] = True
+        state = deps.user_state.setdefault(uid, {})
+        state["awaiting_image"] = True
+        state.pop("awaiting_tts", None)
         await _safe_edit(query, "🎨 توصیف تصویر را بفرست تا بسازم.", reply_markup=InlineKeyboardMarkup([back_row()]))
     elif data == "docs:upload":
         await _safe_edit(query, "📚 PDF، TXT یا DOCX بفرست تا ذخیره و قابل جستجو شود.\nسپس بپرس: «در سند چه آمده؟»", reply_markup=InlineKeyboardMarkup([back_row()]))
@@ -459,7 +489,7 @@ async def _on_callback(update, context):
     elif data.startswith("tts:model:") or data.startswith("tts:voice:"):
         text = deps.user_state.get(uid, {}).get("tts_text")
         if not text:
-            await query.answer("اول /tts متن را بفرست", show_alert=True)
+            await _safe_edit(query, "⏳ اول متن فارسی را بفرست تا آن را به صدا تبدیل کنم.", reply_markup=InlineKeyboardMarkup([back_row()]))
             return
         if data.startswith("tts:model:"):
             await on_tts(deps, uid, chat_id, text, data.rsplit(":", 1)[1], deps.settings.voice.voice, context.bot)
@@ -471,10 +501,9 @@ async def _on_callback(update, context):
         await query.edit_message_text(f"✅ صدای پیش‌فرض روی {filename} تنظیم شد.")
     elif data == "stop:gen":
         deps.user_state.setdefault(chat_id, {})["stop"] = True
-        deps.user_state.setdefault(chat_id, {})["stop"] = True
     elif data.startswith(("approve:", "deny:")):
         if not is_admin(deps.settings, uid):
-            await query.answer("⛔ فقط مالک", show_alert=True)
+            await _safe_edit(query, "⛔ فقط مالک می‌تواند اکشن حساس را تأیید کند.", reply_markup=InlineKeyboardMarkup([back_row()]))
             return
         approvals = context.bot_data["approvals"]
         approved = data.startswith("approve:")
@@ -528,6 +557,7 @@ def build_application(settings: Settings, deps) -> Application:
     app.add_handler(CommandHandler("studio", _cmd_studio))
     app.add_handler(CommandHandler("voicestudio", _cmd_voicestudio))
     app.add_handler(MessageHandler(filters.Document.ALL, _on_document))
+    app.add_handler(MessageHandler(filters.PHOTO, _on_photo))
     app.add_handler(InlineQueryHandler(_on_inline_query))
     app.add_handler(CallbackQueryHandler(_on_callback))
     app.add_handler(MessageHandler(filters.VOICE | filters.AUDIO, _on_voice))
