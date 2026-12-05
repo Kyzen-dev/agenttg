@@ -8,6 +8,7 @@ from telegram.error import BadRequest
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
+    ChosenInlineResultHandler,
     CommandHandler,
     InlineQueryHandler,
     MessageHandler,
@@ -37,7 +38,7 @@ from agenttg.telegram.image_handlers import (
     studio_keyboard,
     studio_text,
 )
-from agenttg.telegram.inline_handlers import on_inline_query
+from agenttg.telegram.inline_handlers import on_chosen_inline_result, on_inline_query
 from agenttg.telegram.keyboards import back_row, settings_keyboard, start_keyboard, voice_choice_keyboard
 from agenttg.telegram.reminder_handlers import on_cancel_reminder, on_reminders
 from agenttg.telegram.tts_handlers import VOICES, on_pending_tts, on_tts, tts_model_keyboard
@@ -520,6 +521,10 @@ async def _on_inline_query(update, context):
     await on_inline_query(context.bot_data["deps"], update.inline_query, context.bot)
 
 
+async def _on_chosen_inline_result(update, context):
+    await on_chosen_inline_result(context.bot_data["deps"], update.chosen_inline_result, context.bot)
+
+
 async def _on_error(update, context):
     logger.error("handler error", exc_info=context.error)
     try:
@@ -563,6 +568,7 @@ def build_application(settings: Settings, deps) -> Application:
     app.add_handler(MessageHandler(filters.Document.ALL, _on_document))
     app.add_handler(MessageHandler(filters.PHOTO, _on_photo))
     app.add_handler(InlineQueryHandler(_on_inline_query))
+    app.add_handler(ChosenInlineResultHandler(_on_chosen_inline_result))
     app.add_handler(CallbackQueryHandler(_on_callback))
     app.add_handler(MessageHandler(filters.VOICE | filters.AUDIO, _on_voice))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, _on_text))

@@ -40,7 +40,7 @@ uv run python scripts/benchmark_stt.py --samples data/stt-samples --engines cill
 - `reminders.py` — `ReminderStore` روی SQLite (`reminders.db`) + `ReminderScheduler` و `reminder_scheduler_loop` برای dueها (once/daily/weekly)؛ بازیابی پس از restart.
 - `briefing.py` — `build_briefing/send_briefing` (یادآورهای امروز + اخبار AI) و `daily_briefing_loop` ساعت ۹:۰۰ تهران.
 - `telegram/reminder_handlers.py` — `/reminders` با دکمهٔ 🗑؛ `tools/reminder_tools.py` — `create_reminder/list_reminders` با ToolRuntime (chat_id/user_id/reminder_store).
-- `telegram/inline_handlers.py` — InlineQueryHandler با thread=`inline-{user_id}`، نتیجهٔ `InlineQueryResultArticle` و cache_time=0.
+- `telegram/inline_handlers.py` — InlineQueryHandler با پاسخ فوریِ «در حال آمادهسازی» و ChosenInlineResultHandler برای ویرایش پیام inline با جواب کامل (بدون timeout تلگرام).
 - `telegram/tts_handlers.py` — `/tts` با انتخاب Mini/Lite و صدا (بدون Mini App)؛ `handlers.on_memory_text` برای `/memory → ➕`.
 - `docs/` — `extract.py` (TXT/PDF/DOCX) و `store.py` (chunkها در SQLite، جستجو و نقل قول بر اساس صفحه، جداسازی user_id).
 - `tools/document_tools.py` + `telegram/document_handlers.py` — ابزار `search_document` و دستورات `/docs` و `/forgetdoc`.
