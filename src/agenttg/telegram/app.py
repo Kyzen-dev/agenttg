@@ -483,6 +483,10 @@ async def _on_callback(update, context):
             await on_studio_set(deps, uid, key, None, context.bot)
             state = deps.user_state.setdefault(uid, {})
             await _safe_edit(query, studio_text(state), reply_markup=studio_keyboard(state))
+    elif data.startswith("job:cancel:"):
+        job_id = data.split(":", 2)[2]
+        deps.user_state.setdefault(uid, {}).setdefault("jobs", {}).setdefault(job_id, {})["cancelled"] = True
+        await _safe_edit(query, "⛔ لغو درخواست شد. عملیات در نزدیکترین مرحله متوقف میشود.", reply_markup=InlineKeyboardMarkup([back_row()]))
     elif data == "mem:add":
         deps.user_state.setdefault(uid, {})["awaiting_memory"] = True
         await _safe_edit(query, "🧠 واقعیت جدید را بنویس تا در حافظه ذخیره کنم.", reply_markup=InlineKeyboardMarkup([back_row()]))

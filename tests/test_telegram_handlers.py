@@ -28,6 +28,14 @@ class FakeBot:
         self.photos.append((chat_id, photo, caption))
 
     photos: list = []
+    voices: list = []
+    audios: list = []
+
+    async def send_voice(self, chat_id, voice, caption=None, **kw):
+        self.voices.append((chat_id, voice, caption))
+
+    async def send_audio(self, chat_id, audio, caption=None, **kw):
+        self.audios.append((chat_id, audio, caption))
 
 
 class FakeGraph:

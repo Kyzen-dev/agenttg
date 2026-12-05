@@ -8,6 +8,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from agenttg.agent import Deps
 from agenttg.images.client import ImageClient, ImageError
 from agenttg.images.prompt_engineering import engineer_image_prompt
+from agenttg.telegram.progress import ProgressCard
 
 GENRES = ["cinematic", "anime", "product", "minimal"]
 GENRE_FA = {"cinematic": "سینمایی", "anime": "انیمه", "product": "محصول", "minimal": "مینیمال"}
@@ -125,21 +126,21 @@ async def on_image_edit_request(deps: Deps, user_id: int, bot) -> None:
     deps.user_state.setdefault(user_id, {})["awaiting_image_edit"] = True
 
 
-async def on_image_edit(
-    deps: Deps,
-    user_id: int,
-    chat_id: int,
-    image: bytes,
-    prompt: str,
-    bot,
-) -> None:
+def _result_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [[InlineKeyboardButton("🔁 دوباره", callback_data="istudio:generate"), InlineKeyboardButton("🎛 استودیو", callback_data="studio:open")]]
+    )
+
+
+async def on_image_edit(deps: Deps, user_id: int, chat_id: int, image: bytes, prompt: str, bot) -> None:
     prompt = (prompt or "").strip()
     if not prompt:
         await bot.send_message(chat_id, "🖼 عکست را همراه با یک جمله بفرست تا بدانم چطور ویرایش کنم.")
         return
     studio = _studio(deps.user_state.setdefault(user_id, {}).get("studio", DEFAULT_STUDIO))
-    await bot.send_chat_action(chat_id, "upload_photo")
+    card = await ProgressCard.start(deps, user_id, chat_id, bot, "🖼 ویرایش عکس", "upload_photo")
     try:
+        await card.stage("آمادهسازی عکس", 1)
         images = await ImageClient(deps.settings).edit(
             image,
             prompt,
@@ -147,17 +148,21 @@ async def on_image_edit(
             SIZES[studio["aspect"]],
             studio["n"],
         )
+        if card.cancelled():
+            await card.failed("ویرایش توسط کاربر لغو شد")
+            return
+        await card.stage("ارسال نتیجه", 8)
+        for i, png in enumerate(images):
+            markup = _result_keyboard() if i == len(images) - 1 else None
+            await bot.send_photo(
+                chat_id,
+                BytesIO(png),
+                caption=f"🖼 ویرایش: {prompt[:120]}\n{i + 1}/{len(images)}",
+                reply_markup=markup,
+            )
+        await card.done("🖼 ویرایش تمام شد")
     except ImageError as exc:
-        await bot.send_message(chat_id, f"🖼 {exc}")
-        return
-    for i, png in enumerate(images):
-        markup = InlineKeyboardMarkup([[InlineKeyboardButton("🎛 استودیو", callback_data="studio:open")]]) if i == len(images) - 1 else None
-        await bot.send_photo(
-            chat_id,
-            BytesIO(png),
-            caption=f"🖼 ویرایش: {prompt[:120]}\n{i + 1}/{len(images)}",
-            reply_markup=markup,
-        )
+        await card.failed(str(exc))
 
 
 async def on_pending_image(deps, user_id: int, bot, chat_id: int | None = None) -> bool:
@@ -203,38 +208,34 @@ async def on_image(
     light = light if light in LIGHTS else "golden"
     aspect = aspect if aspect in ASPECTS else "1:1"
     n = max(1, min(n, 4))
-    await bot.send_chat_action(chat_id, "upload_photo")
-    if engineer:
-        prompt = await _enhance_prompt(prompt, genre, light, aspect, deps.settings)
-    else:
-        prompt = _enhance(prompt, genre, light)
+    card = await ProgressCard.start(deps, user_id, chat_id, bot, "🎬 ساخت تصویر سینمایی", "upload_photo")
     try:
-        images = await ImageClient(deps.settings).generate(
-            prompt,
-            deps.settings.models.image_model,
-            SIZES[aspect],
-            n=n,
-        )
-    except TypeError as exc:
-        if "unexpected keyword argument 'n'" not in str(exc):
-            raise
-        images = await ImageClient(deps.settings).generate(
-            prompt,
-            deps.settings.models.image_model,
-            SIZES[aspect],
-        )
+        if engineer:
+            await card.stage("تقویت پرامپت", 1)
+            prompt = await _enhance_prompt(prompt, genre, light, aspect, deps.settings)
+        else:
+            prompt = _enhance(prompt, genre, light)
+        await card.stage(f"ساخت تصویر ۱/{n}", 2)
+        try:
+            images = await ImageClient(deps.settings).generate(prompt, deps.settings.models.image_model, SIZES[aspect], n=n)
+        except TypeError as exc:
+            if "unexpected keyword argument 'n'" not in str(exc):
+                raise
+            images = await ImageClient(deps.settings).generate(prompt, deps.settings.models.image_model, SIZES[aspect])
+        if card.cancelled():
+            await card.failed("تولید توسط کاربر لغو شد")
+            return
+        await card.stage("ارسال نتیجه", 8)
+        if not isinstance(images, (list, tuple)):
+            images = [images]
+        for i, png in enumerate(images):
+            markup = _result_keyboard() if i == len(images) - 1 else None
+            await bot.send_photo(
+                chat_id,
+                BytesIO(png),
+                caption=f"🎬 {prompt[:120]}\n{GENRE_FA[genre]} · {LIGHT_FA[light]} · {aspect} · {i + 1}/{len(images)}",
+                reply_markup=markup,
+            )
+        await card.done("🎬 تصویر آماده شد")
     except ImageError as exc:
-        await bot.send_message(chat_id, f"🎬 {exc}")
-        return
-    if not isinstance(images, (list, tuple)):
-        images = [images]
-    for i, png in enumerate(images):
-        markup = InlineKeyboardMarkup(
-            [[InlineKeyboardButton("🎛 استودیو", callback_data="studio:open")]]
-        ) if i == len(images) - 1 else None
-        await bot.send_photo(
-            chat_id,
-            BytesIO(png),
-            caption=f"🎬 {prompt[:120]}\n{GENRE_FA[genre]} · {LIGHT_FA[light]} · {aspect} · {i + 1}/{len(images)}",
-            reply_markup=markup,
-        )
+        await card.failed(str(exc))

@@ -6,6 +6,7 @@ import logging
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 from agenttg.agent import Deps
+from agenttg.telegram.progress import ProgressCard
 from agenttg.voice.audio import wav_to_ogg
 from agenttg.voice.cilla import CillaVoiceClient, VoiceUnavailableError
 from agenttg.voice.spoken import prepare_spoken_text
@@ -19,10 +20,7 @@ def tts_model_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [
             [InlineKeyboardButton("⚡ Mini", callback_data="tts:model:mini"), InlineKeyboardButton("💎 Lite", callback_data="tts:model:lite")],
-            *[
-                [InlineKeyboardButton(f"🎙 {label}", callback_data=f"tts:voice:{filename}")]
-                for filename, label in VOICES
-            ],
+            *[[InlineKeyboardButton(f"🎙 {label}", callback_data=f"tts:voice:{filename}")] for filename, label in VOICES],
         ]
     )
 
@@ -33,25 +31,52 @@ async def on_pending_tts(deps, user_id: int, bot, chat_id: int | None = None) ->
         return False
     text = state.pop("tts_text", "")
     state.pop("awaiting_tts", None)
-    await on_tts(deps, user_id, chat_id or user_id, text, state.get("tts_model", "mini"), state.get("tts_voice", deps.settings.voice.voice), bot)
+    await on_tts(
+        deps,
+        user_id,
+        chat_id or user_id,
+        text,
+        state.get("tts_model", "mini"),
+        state.get("tts_voice", deps.settings.voice.voice),
+        bot,
+    )
     return True
 
 
 async def on_tts(deps: Deps, user_id: int, chat_id: int, text: str, model: str, voice: str, bot) -> None:
+    spoken = prepare_spoken_text(text)
+    if not spoken:
+        await bot.send_message(chat_id, "فقط متن فارسی پشتیبانی می‌شود.")
+        return
+    card = await ProgressCard.start(deps, user_id, chat_id, bot, "🎙 ساخت صدای فارسی", "record_voice")
     cilla = CillaVoiceClient(deps.settings.voice.cilla_base_url)
     try:
-        spoken = prepare_spoken_text(text)
-        if not spoken:
-            await bot.send_message(chat_id, "فقط متن فارسی پشتیبانی می‌شود.")
-            return
-        await bot.send_chat_action(chat_id, "record_voice")
+        await card.stage("آمادهسازی متن", 1)
+        if deps.voice_lock.locked():
+            await card.stage("در صف سرویس صوتی", 2)
         async with deps.voice_lock:
+            await card.stage("سنتز صدا", 3)
             wav = await cilla.synthesize(spoken, model=model, voice=voice)
+        if card.cancelled():
+            await card.failed("تولید توسط کاربر لغو شد")
+            return
+        await card.stage("تبدیل به OGG", 4)
+        ogg = await wav_to_ogg(wav)
+        if card.cancelled():
+            await card.failed("تولید توسط کاربر لغو شد")
+            return
+        keyboard = InlineKeyboardMarkup(
+            [
+                [
+                    InlineKeyboardButton("🔁 بازتولید", callback_data="vstudio:tts"),
+                    InlineKeyboardButton("🎛 استودیو", callback_data="vstudio:open"),
+                ]
+            ]
+        )
+        if ogg is not None:
+            await bot.send_voice(chat_id, ogg, caption=f"🎙 {model} · {voice}", reply_markup=keyboard)
+        else:
+            await bot.send_audio(chat_id, wav, caption=f"🎙 {model} · {voice}", reply_markup=keyboard)
+        await card.done("🎙 صدا آماده شد")
     except VoiceUnavailableError:
-        await bot.send_message(chat_id, "🎙 سرویس صوتی در دسترس نیست. لطفاً چند لحظه بعد تلاش کنید.")
-        return
-    ogg = await wav_to_ogg(wav)
-    if ogg is not None:
-        await bot.send_voice(chat_id, ogg, caption=f"🎙 {model} · {voice}")
-    else:
-        await bot.send_audio(chat_id, wav, caption=f"🎙 {model} · {voice}")
+        await card.failed("سرویس صوتی در دسترس نیست. چند لحظه بعد دوباره امتحان کنید.")

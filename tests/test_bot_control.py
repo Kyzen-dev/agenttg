@@ -62,4 +62,4 @@ async def test_tts_down_returns_persian_message(settings, monkeypatch):
     deps = make_deps(settings)
     bot = FakeBot()
     await on_tts(deps, 111, 111, "سلام", "mini", "parisa.wav", bot)
-    assert any("در دسترس نیست" in t for _, t, _ in bot.sent)
+    assert any("در دسترس نیست" in t for t, _ in bot.edits)

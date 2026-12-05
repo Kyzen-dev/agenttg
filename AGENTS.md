@@ -45,6 +45,7 @@ uv run python scripts/benchmark_stt.py --samples data/stt-samples --engines cill
 - `docs/` — `extract.py` (TXT/PDF/DOCX) و `store.py` (chunkها در SQLite، جستجو و نقل قول بر اساس صفحه، جداسازی user_id).
 - `tools/document_tools.py` + `telegram/document_handlers.py` — ابزار `search_document` و دستورات `/docs` و `/forgetdoc`.
 - `images/client.py` — متد `edit` با image-to-image (`input_references` در `/images/generations`)؛ پرامپت قبل از مدل توسط `prompt_engineering.py` تقویت میشود.
+- `telegram/progress.py` — کارت پیشرفت تکپیامی با مرحله، نوار پیشرفت، زمان سپریشده، chat action مکرر، لغو و خطای تمیز.
 - `scripts/watchdog.ps1` — هر ۶۰ ثانیه AgentTg/Cilla/Cloudflare را چک و restart می‌کند و URL تونل را با `update_miniapp_url.py` اصلاح می‌کند.
 
 ## Critical constraints
