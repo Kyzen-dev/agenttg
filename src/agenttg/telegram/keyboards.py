@@ -18,6 +18,7 @@ def start_keyboard(public_url: str | None = None) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [
             [InlineKeyboardButton("💬 شروع گفتگو", callback_data="nav:chat")],
+            [InlineKeyboardButton("📺 خلاصهٔ یوتیوب", callback_data="yt:new")],
             [first, InlineKeyboardButton("⚙️ تنظیمات", callback_data="nav:settings")],
             [
                 InlineKeyboardButton("🧠 حافظه", callback_data="nav:memory"),

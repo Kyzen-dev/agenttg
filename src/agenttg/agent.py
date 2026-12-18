@@ -124,7 +124,10 @@ async def build_graph(
         middleware.append(ToolAccessMiddleware(settings.bot.admin_ids, protected_tools))
     return create_agent(
         model=model,
-        tools=build_core_tools(settings, reminder_store, doc_store, utility_model=utility) + mcp_tools,
+        tools=build_core_tools(
+            settings, reminder_store, doc_store,
+            utility_model=utility, youtube_summarizer=model,
+        ) + mcp_tools,
         middleware=middleware,
         checkpointer=checkpointer,
         store=store,

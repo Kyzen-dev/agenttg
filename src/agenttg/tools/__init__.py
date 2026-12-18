@@ -21,6 +21,7 @@ def build_core_tools(
     doc_store=None,
     *,
     utility_model=None,
+    youtube_summarizer=None,
     image_client_factory=None,
 ) -> list[BaseTool]:
     image_kwargs = {"client_factory": image_client_factory} if image_client_factory is not None else {}
@@ -31,7 +32,7 @@ def build_core_tools(
         *memory_tools(),
         *reminder_tools(),
         *document_tools(),
-        *youtube_tools(summarizer=utility_model),
+        *youtube_tools(summarizer=youtube_summarizer or utility_model),
         *python_tools(),
         *image_tools(settings, **image_kwargs),
     ]

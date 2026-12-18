@@ -71,6 +71,14 @@ from agenttg.telegram.voice_studio_handlers import (
     voice_studio_keyboard,
     voice_studio_text,
 )
+from agenttg.telegram.youtube_handlers import (
+    extract_youtube_link,
+    handle_youtube_summarize,
+    on_youtube_command,
+    on_youtube_link_detected,
+    on_youtube_text,
+    youtube_input_keyboard,
+)
 from agenttg.telegram_actions.aliases import AliasStore
 from agenttg.telegram_actions.approvals import ApprovalManager
 from agenttg.telegram_actions.audit import AuditLog
@@ -82,6 +90,7 @@ logger = logging.getLogger(__name__)
 BASE_COMMANDS = [
     ("start", "شروع و معرفی"),
     ("new", "گفتگوی جدید"),
+    ("youtube", "خلاصهٔ یوتیوب"),
     ("summary", "خلاصهٔ چت گروه"),
     ("stop", "توقف پاسخ"),
     ("memory", "حافظهٔ من"),
@@ -229,6 +238,14 @@ async def _cmd_stop(update, context):
     deps.user_state.setdefault(chat_id, {})["stop"] = True
     msg = getattr(update, "effective_message", None) or update.message
     await msg.reply_text("⛔ درخواست توقف ثبت شد.")
+
+
+async def _cmd_youtube(update, context):
+    deps = context.bot_data["deps"]
+    arg = " ".join(context.args) if context.args else None
+    await on_youtube_command(
+        deps, context.bot, update.effective_chat.id, update.effective_user.id, arg
+    )
 
 
 async def _cmd_summary(update, context):
@@ -533,6 +550,14 @@ async def _on_text(update, context):
         deps.user_state[uid]["image_prompt"] = text
         await on_pending_image(deps, uid, context.bot, update.effective_chat.id)
         return
+    if deps.user_state.get(uid, {}).get("awaiting_youtube"):
+        await on_youtube_text(deps, context.bot, update.effective_chat.id, uid, text)
+        return
+    if update.effective_chat.type == "private":
+        yt_link = extract_youtube_link(text)
+        if yt_link and len(text.replace(yt_link, "").strip()) <= 40:
+            await on_youtube_link_detected(deps, context.bot, update.effective_chat.id, uid, text)
+            return
     pending = await h.on_memory_text(deps, uid, text)
     if pending is not None:
         await message.reply_text(pending)
@@ -599,6 +624,25 @@ async def _on_callback(update, context):
             )
         else:
             await _safe_edit(query, h.START_TEXT, reply_markup=_start_kb(deps))
+    elif data == "yt:new":
+        deps.user_state.setdefault(uid, {})["awaiting_youtube"] = True
+        await _safe_edit(
+            query,
+            "📺 خلاصهٔ یوتیوب\n\nلینک ویدیوی یوتیوب را بفرست تا از روی زیرنویس، "
+            "خلاصه‌ای فارسی و ساخت‌یافته بسازم.\nمثال: https://youtu.be/dQw4w9WgXcQ",
+            reply_markup=youtube_input_keyboard(),
+        )
+    elif data.startswith(("yt:go:", "yt:retry:", "yt:standard:", "yt:short:", "yt:full:", "yt:timed:")):
+        parts = data.split(":", 2)
+        action = parts[1] if len(parts) > 1 else "go"
+        video_id = parts[2] if len(parts) > 2 else ""
+        style = "standard" if action in ("go", "retry") else action
+        edit_id = None
+        if getattr(query, "message", None) is not None:
+            edit_id = getattr(query.message, "message_id", None)
+        await handle_youtube_summarize(
+            deps, context.bot, chat_id, uid, video_id, style, edit_message_id=edit_id
+        )
     elif data.startswith("inline:show"):
         job_id = data.split(":", 2)[2] if data.count(":") >= 2 else ""
         if not job_id:
@@ -829,6 +873,8 @@ def build_application(settings: Settings, deps) -> Application:
     app.add_handler(TypeHandler(Update, AuthMiddleware(settings)), group=-1)
     app.add_handler(CommandHandler("start", _cmd_start))
     app.add_handler(CommandHandler("new", _cmd_new))
+    app.add_handler(CommandHandler("youtube", _cmd_youtube))
+    app.add_handler(CommandHandler("yt", _cmd_youtube))
     app.add_handler(CommandHandler("summary", _cmd_summary))
     app.add_handler(CommandHandler("stop", _cmd_stop))
     app.add_handler(CommandHandler("memory", _cmd_memory))

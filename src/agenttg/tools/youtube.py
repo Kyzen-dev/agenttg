@@ -24,16 +24,30 @@ async def fetch_transcript(video_id: str, languages: list[str] | None = None) ->
     """Fetch transcript segments via youtube-transcript-api in a worker thread."""
     langs = languages or ["fa", "en"]
 
+    def _segments(fetched) -> list[dict]:
+        return [
+            {"text": seg.text, "start": seg.start, "duration": seg.duration}
+            for seg in fetched
+        ]
+
     def _load() -> list[dict]:
         from youtube_transcript_api import YouTubeTranscriptApi
 
         api = YouTubeTranscriptApi()
         if hasattr(api, "fetch"):
-            fetched = api.fetch(video_id, languages=langs)
-            return [
-                {"text": seg.text, "start": seg.start, "duration": seg.duration}
-                for seg in fetched
-            ]
+            try:
+                return _segments(api.fetch(video_id, languages=langs))
+            except Exception:
+                # Fallback: any manually-created subtitle, then any generated one.
+                if hasattr(api, "list"):
+                    transcripts = list(api.list(video_id))
+                    chosen = next(
+                        (t for t in transcripts if getattr(t, "language_code", "") in langs),
+                        transcripts[0] if transcripts else None,
+                    )
+                    if chosen is not None:
+                        return _segments(chosen.fetch())
+                raise
         return YouTubeTranscriptApi.get_transcript(video_id, languages=langs)
 
     return await asyncio.wait_for(asyncio.to_thread(_load), timeout=30)
@@ -54,6 +68,23 @@ def transcript_text(segments: list[dict], max_chars: int = 16000) -> str:
         parts.append(text)
         total += len(text) + 1
     return " ".join(parts).strip()[:max_chars]
+
+
+def timed_transcript_text(segments: list[dict], max_chars: int = 16000) -> str:
+    """Transcript lines prefixed with [mm:ss] timestamps for time-aware summaries."""
+    lines: list[str] = []
+    total = 0
+    for segment in segments or []:
+        text = str(segment.get("text", "")).replace("\n", " ").strip()
+        if not text:
+            continue
+        start = int(float(segment.get("start") or 0))
+        line = f"[{start // 60:02d}:{start % 60:02d}] {text}"
+        if total + len(line) + 1 > max_chars:
+            break
+        lines.append(line)
+        total += len(line) + 1
+    return "\n".join(lines)[:max_chars]
 
 
 def youtube_tools(*, transcript_fetcher=fetch_transcript, summarizer=None) -> list[BaseTool]:
