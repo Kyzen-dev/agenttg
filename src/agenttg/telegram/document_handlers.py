@@ -1,6 +1,7 @@
 """Document upload/list/delete handlers."""
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 from telegram import InlineKeyboardMarkup
@@ -14,7 +15,7 @@ async def on_document(deps: Deps, user_id: int, chat_id: int, path: Path, bot) -
         await bot.send_message(chat_id, "انبار اسناد در دسترس نیست.")
         return
     try:
-        pages = extract_text(Path(path))
+        pages = await asyncio.to_thread(extract_text, Path(path))
     except DocumentError as exc:
         await bot.send_message(chat_id, f"📄 {exc}")
         return

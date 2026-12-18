@@ -12,7 +12,7 @@ _NEXT_VOICE = {"off": "auto", "auto": "on", "on": "off"}
 def start_keyboard(public_url: str | None = None) -> InlineKeyboardMarkup:
     first = (
         InlineKeyboardButton("🎛 پنل وب", web_app=WebAppInfo(url=public_url))
-        if public_url
+        if public_url and public_url.startswith("https://")
         else InlineKeyboardButton("💬 راهنمای گفتگو", callback_data="nav:help")
     )
     return InlineKeyboardMarkup(
@@ -41,6 +41,12 @@ def start_keyboard(public_url: str | None = None) -> InlineKeyboardMarkup:
 
 def back_row() -> list[InlineKeyboardButton]:
     return [InlineKeyboardButton("◀ بازگشت", callback_data="nav:start")]
+
+
+def panel_keyboard(username: str | None = None) -> InlineKeyboardMarkup:
+    """Safe keyboard for inline messages: web_app buttons are forbidden there."""
+    url = f"https://t.me/{username}" if username else "https://t.me"
+    return InlineKeyboardMarkup([[InlineKeyboardButton("🎛 پنل", url=url)]])
 
 
 def settings_keyboard(voice_mode: str, is_admin: bool = False) -> InlineKeyboardMarkup:

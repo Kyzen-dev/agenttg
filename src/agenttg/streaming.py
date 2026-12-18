@@ -4,10 +4,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import secrets
 import time
 from html import escape
 
-from telegram.error import RetryAfter, TelegramError
+from telegram.error import BadRequest, RetryAfter, TelegramError
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +22,7 @@ _MD_CODE = re.compile(r"`([^`\n]+)`")
 
 def format_html(text: str) -> str:
     """قالب‌بندی امن پاسخ مدل برای parse_mode=HTML؛ متن کاربر/وب escape می‌شود."""
-    escaped = escape(text, quote=False)
+    escaped = escape(text, quote=True)
     escaped = _MD_CODE.sub(r"<code>\1</code>", escaped)
     escaped = _MD_BOLD.sub(r"<b>\1</b>", escaped)
     escaped = _MD_ITALIC.sub(r"<i>\1</i>", escaped)
@@ -72,15 +73,58 @@ async def _retrying(coro_factory):
 
 
 class ResponseStreamer:
-    def __init__(self, bot, chat_id: int, interval_s: float = 2.0, reply_to: int | None = None) -> None:
+    def __init__(
+        self,
+        bot,
+        chat_id: int,
+        interval_s: float = 2.0,
+        reply_to: int | None = None,
+        use_draft: bool = False,
+    ) -> None:
         self._bot = bot
         self._chat_id = chat_id
         self._interval = interval_s
         self._reply_to = reply_to
         self._msg = None
         self._last_edit = 0.0
+        self._use_draft = bool(use_draft)
+        self._draft_active = False
+        self._draft_id = secrets.randbelow(2_000_000_000) + 1
+        self._start_markup = None
+
+    async def _draft(self, text: str) -> bool:
+        fn = getattr(self._bot, "send_message_draft", None)
+        if fn is None:
+            return False
+        try:
+            result = await fn(
+                self._chat_id, draft_id=self._draft_id, text=format_html(text), parse_mode="HTML"
+            )
+            return result is not False
+        except BadRequest as exc:
+            message = str(exc)
+            if "parse" in message.lower() or "entit" in message.lower():
+                try:
+                    result = await fn(
+                        self._chat_id, draft_id=self._draft_id, text=text, parse_mode=None
+                    )
+                    return result is not False
+                except TelegramError:
+                    return False
+            logger.debug("draft update failed: %s", exc)
+            return False
+        except TelegramError as exc:
+            logger.debug("draft update failed: %s", exc)
+            return False
 
     async def start(self, reply_markup=None):
+        self._start_markup = reply_markup
+        if self._use_draft:
+            if await self._draft("⏳ در حال فکر کردن… (توقف: /stop)"):
+                self._draft_active = True
+                self._last_edit = time.monotonic()
+                return None
+            self._use_draft = False
         self._msg = await self._bot.send_message(
             self._chat_id, "⏳ در حال فکر کردن…", reply_to_message_id=self._reply_to, reply_markup=reply_markup
         )
@@ -88,16 +132,45 @@ class ResponseStreamer:
         return self._msg
 
     async def _edit(self, text: str, reply_markup=None):
-        return await self._bot.edit_message_text(
-            format_html(text), chat_id=self._chat_id, message_id=self._msg.message_id,
-            reply_markup=reply_markup, parse_mode="HTML",
-        )
+        try:
+            return await self._bot.edit_message_text(
+                format_html(text), chat_id=self._chat_id, message_id=self._msg.message_id,
+                reply_markup=reply_markup, parse_mode="HTML",
+            )
+        except BadRequest as exc:
+            message = str(exc)
+            if "Message is not modified" in message:
+                return self._msg
+            if "parse" in message.lower() or "entit" in message.lower():
+                # Malformed nested markdown: retry as plain text, never lose the answer.
+                return await self._bot.edit_message_text(
+                    text, chat_id=self._chat_id, message_id=self._msg.message_id,
+                    reply_markup=reply_markup, parse_mode=None,
+                )
+            raise
 
     async def update(self, text: str, force: bool = False) -> None:
-        if self._msg is None:
+        if not self._draft_active and self._msg is None:
             return
         now = time.monotonic()
         if not force and now - self._last_edit < self._interval:
+            return
+        if self._draft_active:
+            if await self._draft(text):
+                self._last_edit = now
+                return
+            self._draft_active = False
+            try:
+                self._msg = await self._bot.send_message(
+                    self._chat_id,
+                    format_html(text),
+                    reply_to_message_id=self._reply_to,
+                    reply_markup=self._start_markup,
+                    parse_mode="HTML",
+                )
+                self._last_edit = now
+            except TelegramError as exc:
+                logger.debug("draft fallback send failed: %s", exc)
             return
         try:
             await self._edit(text)
@@ -106,8 +179,24 @@ class ResponseStreamer:
             logger.debug("stream update skipped: %s", exc)
 
     async def finish(self, text: str, reply_markup=None) -> list:
+        if not (text or "").strip():
+            text = "پاسخی ساخته نشد؛ لطفاً دوباره تلاش کن."
         chunks = _chunk_text(text)
         messages = []
+        if self._draft_active:
+            self._draft_active = False
+            for i, chunk in enumerate(chunks):
+                is_last = i == len(chunks) - 1
+                markup = reply_markup if is_last else None
+                extra = {"reply_to_message_id": self._reply_to} if i == 0 and self._reply_to else {}
+                messages.append(
+                    await _retrying(
+                        lambda c=chunk, m=markup, e=extra: self._bot.send_message(
+                            self._chat_id, format_html(c), reply_markup=m, parse_mode="HTML", **e
+                        )
+                    )
+                )
+            return messages
         for i, chunk in enumerate(chunks):
             is_last = i == len(chunks) - 1
             markup = reply_markup if is_last else None
@@ -124,6 +213,13 @@ class ResponseStreamer:
         return messages
 
     async def cancel(self) -> None:
+        if self._draft_active:
+            self._draft_active = False
+            try:
+                await self._bot.send_message(self._chat_id, "⛔ لغو شد", parse_mode="HTML")
+            except TelegramError as exc:
+                logger.debug("cancel send failed: %s", exc)
+            return
         if self._msg is not None:
             try:
                 await self._edit("⛔ لغو شد")

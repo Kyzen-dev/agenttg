@@ -38,6 +38,8 @@ class DocumentStore:
     async def setup(self) -> None:
         Path(self._db).parent.mkdir(parents=True, exist_ok=True)
         async with aiosqlite.connect(self._db) as db:
+            await db.execute("PRAGMA journal_mode=WAL")
+            await db.execute("PRAGMA busy_timeout=10000")
             await db.executescript(_SCHEMA)
             await db.commit()
 

@@ -15,7 +15,7 @@ GENRE_FA = {"cinematic": "سینمایی", "anime": "انیمه", "product": "م
 LIGHTS = ["golden", "neon", "moody"]
 LIGHT_FA = {"golden": "نور طلایی", "neon": "نئون", "moody": "نور دراماتیک"}
 ASPECTS = ["1:1", "9:16", "16:9"]
-SIZES = {"1:1": "512x512", "9:16": "576x1024", "16:9": "1024x576"}
+SIZES = {"1:1": "1024x1024", "9:16": "1024x1536", "16:9": "1536x1024"}
 DEFAULT_STUDIO = {"genre": "cinematic", "light": "golden", "aspect": "1:1", "n": 1}
 
 
@@ -137,7 +137,19 @@ async def on_image_edit(deps: Deps, user_id: int, chat_id: int, image: bytes, pr
     if not prompt:
         await bot.send_message(chat_id, "🖼 عکست را همراه با یک جمله بفرست تا بدانم چطور ویرایش کنم.")
         return
+    if not deps.settings.tools.image_enabled:
+        await bot.send_message(chat_id, "🎨 تولید تصویر در این نسخه غیرفعال است.")
+        return
+    if user_id not in deps.settings.bot.admin_ids:
+        allowed, retry_after = deps.cost_limiter.check(user_id)
+        if not allowed:
+            await bot.send_message(chat_id, f"⏳ سهمیهٔ تصویر فعلاً پر است؛ حدود {retry_after} ثانیه بعد دوباره تلاش کن.")
+            return
+        if deps.credits is not None and not await deps.credits.spend(user_id, 1, "image_edit"):
+            await bot.send_message(chat_id, "⭐ اعتبار کافی نیست. با /buy اعتبار بخر یا /balance را ببین.")
+            return
     studio = _studio(deps.user_state.setdefault(user_id, {}).get("studio", DEFAULT_STUDIO))
+    charged = user_id not in deps.settings.bot.admin_ids and deps.credits is not None
     card = await ProgressCard.start(deps, user_id, chat_id, bot, "🖼 ویرایش عکس", "upload_photo")
     try:
         await card.stage("آمادهسازی عکس", 1)
@@ -162,7 +174,12 @@ async def on_image_edit(deps: Deps, user_id: int, chat_id: int, image: bytes, pr
             )
         await card.done("🖼 ویرایش تمام شد")
     except ImageError as exc:
+        if charged:
+            await deps.credits.add(user_id, 1, "refund:image_edit")
         await card.failed(str(exc))
+    finally:
+        if not card.closed:
+            await card.failed("ویرایش با خطای غیرمنتظره متوقف شد.")
 
 
 async def on_pending_image(deps, user_id: int, bot, chat_id: int | None = None) -> bool:
@@ -204,11 +221,23 @@ async def on_image(
     if not prompt:
         await bot.send_message(chat_id, "🎬 توصیف تصویر را بفرست تا بسازم.")
         return
+    if not deps.settings.tools.image_enabled:
+        await bot.send_message(chat_id, "🎨 تولید تصویر در این نسخه غیرفعال است.")
+        return
+    if user_id not in deps.settings.bot.admin_ids:
+        allowed, retry_after = deps.cost_limiter.check(user_id)
+        if not allowed:
+            await bot.send_message(chat_id, f"⏳ سهمیهٔ تصویر فعلاً پر است؛ حدود {retry_after} ثانیه بعد دوباره تلاش کن.")
+            return
+        if deps.credits is not None and not await deps.credits.spend(user_id, 1, "image"):
+            await bot.send_message(chat_id, "⭐ اعتبار کافی نیست. با /buy اعتبار بخر یا /balance را ببین.")
+            return
     genre = genre if genre in GENRES else "cinematic"
     light = light if light in LIGHTS else "golden"
     aspect = aspect if aspect in ASPECTS else "1:1"
     n = max(1, min(n, 4))
     card = await ProgressCard.start(deps, user_id, chat_id, bot, "🎬 ساخت تصویر سینمایی", "upload_photo")
+    charged = user_id not in deps.settings.bot.admin_ids and deps.credits is not None
     try:
         if engineer:
             await card.stage("تقویت پرامپت", 1)
@@ -238,4 +267,9 @@ async def on_image(
             )
         await card.done("🎬 تصویر آماده شد")
     except ImageError as exc:
+        if charged:
+            await deps.credits.add(user_id, 1, "refund:image")
         await card.failed(str(exc))
+    finally:
+        if not card.closed:
+            await card.failed("ساخت تصویر با خطای غیرمنتظره متوقف شد.")

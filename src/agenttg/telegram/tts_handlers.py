@@ -44,6 +44,24 @@ async def on_pending_tts(deps, user_id: int, bot, chat_id: int | None = None) ->
 
 
 async def on_tts(deps: Deps, user_id: int, chat_id: int, text: str, model: str, voice: str, bot) -> None:
+    stored = {}
+    if deps.settings_store is not None:
+        stored = await deps.settings_store.get(user_id)
+    if model == deps.settings.voice.model and stored.get("tts_model"):
+        model = stored["tts_model"]
+    if voice == deps.settings.voice.voice and stored.get("tts_voice"):
+        voice = stored["tts_voice"]
+    charged = False
+    if user_id not in deps.settings.bot.admin_ids:
+        allowed, retry_after = deps.cost_limiter.check(user_id)
+        if not allowed:
+            await bot.send_message(chat_id, f"⏳ سهمیهٔ صدا فعلاً پر است؛ حدود {retry_after} ثانیه بعد دوباره تلاش کن.")
+            return
+        if deps.credits is not None:
+            if not await deps.credits.spend(user_id, 1, "tts"):
+                await bot.send_message(chat_id, "⭐ اعتبار کافی نیست. با /buy اعتبار بخر یا /balance را ببین.")
+                return
+            charged = True
     spoken = prepare_spoken_text(text)
     if not spoken:
         await bot.send_message(chat_id, "فقط متن فارسی پشتیبانی می‌شود.")
@@ -57,6 +75,11 @@ async def on_tts(deps: Deps, user_id: int, chat_id: int, text: str, model: str, 
         async with deps.voice_lock:
             await card.stage("سنتز صدا", 3)
             wav = await cilla.synthesize(spoken, model=model, voice=voice)
+        if deps.voice_assets is not None:
+            try:
+                await deps.voice_assets.add(user_id, wav, text, model, voice)
+            except Exception as exc:
+                logger.warning("voice asset save failed: %s", exc)
         if card.cancelled():
             await card.failed("تولید توسط کاربر لغو شد")
             return
@@ -79,4 +102,9 @@ async def on_tts(deps: Deps, user_id: int, chat_id: int, text: str, model: str, 
             await bot.send_audio(chat_id, wav, caption=f"🎙 {model} · {voice}", reply_markup=keyboard)
         await card.done("🎙 صدا آماده شد")
     except VoiceUnavailableError:
+        if charged:
+            await deps.credits.add(user_id, 1, "refund:tts")
         await card.failed("سرویس صوتی در دسترس نیست. چند لحظه بعد دوباره امتحان کنید.")
+    finally:
+        if not card.closed:
+            await card.failed("ساخت صدا با خطای غیرمنتظره متوقف شد.")

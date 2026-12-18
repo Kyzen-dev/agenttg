@@ -120,20 +120,28 @@ def test_tts_rejects_non_persian_text(client):
     assert "فارسی" in r.json()["detail"]
 
 
-def test_voice_history_endpoint(client, monkeypatch):
+def test_voice_history_endpoint(client, tmp_path):
+    import asyncio
+
+    from agenttg.voice.assets import VoiceAssetStore
+    from tests.test_voice_assets import _wav
+
     c, deps = client
+    store = VoiceAssetStore(tmp_path / "voice_assets.db", tmp_path / "voice-assets")
+    asyncio.run(store.setup())
+    asset = asyncio.run(store.add(111, _wav(), "سلام", "mini", "parisa.wav"))
+    deps.voice_assets = store
 
-    class FakeCilla:
-        def __init__(self, base_url):
-            pass
-
-        async def history(self, limit=30):
-            return [{"filename": "speech_test.wav", "duration": 3.3, "size_kb": 154.7, "created": "2026-11-26"}]
-
-    monkeypatch.setattr("agenttg.webapp.api.CillaVoiceClient", FakeCilla)
     headers = {"X-Telegram-Init-Data": make_init_data(user_id=111, token="123:ABC")}
     r = c.get("/api/webapp/voice-history", headers=headers)
     assert r.status_code == 200
     item = r.json()[0]
-    assert item["filename"] == "speech_test.wav"
-    assert item["play_url"].endswith("/api/outputs/speech_test.wav")
+    assert item["id"] == asset["id"]
+    assert item["url"].startswith("/api/webapp/voice/")
+
+    audio = c.get(item["url"])
+    assert audio.status_code == 200
+    assert audio.headers["content-type"].startswith("audio/wav")
+
+    other = c.get("/api/webapp/voice-history", headers={"X-Telegram-Init-Data": make_init_data(user_id=222, token="123:ABC")})
+    assert other.json() == []

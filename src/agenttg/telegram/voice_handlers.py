@@ -14,15 +14,30 @@ logger = logging.getLogger(__name__)
 
 
 async def on_voice(deps: Deps, chat_id: int, user_id: int, audio_path: Path | str, bot) -> None:
+    charged = False
+    if user_id not in deps.settings.bot.admin_ids:
+        allowed, retry_after = deps.cost_limiter.check(user_id)
+        if not allowed:
+            await bot.send_message(chat_id, f"⏳ سهمیهٔ صوت فعلاً پر است؛ حدود {retry_after} ثانیه بعد دوباره تلاش کن.")
+            return
+        if deps.credits is not None:
+            if not await deps.credits.spend(user_id, 1, "stt"):
+                await bot.send_message(chat_id, "⭐ اعتبار کافی نیست. با /buy اعتبار بخر یا /balance را ببین.")
+                return
+            charged = True
     cilla = CillaVoiceClient(deps.settings.voice.cilla_base_url)
     try:
         async with deps.voice_lock:
             transcript = (await cilla.transcribe(Path(audio_path))).strip()
     except VoiceUnavailableError:
+        if charged:
+            await deps.credits.add(user_id, 1, "refund:stt")
         logger.warning("cilla transcribe unavailable")
         await bot.send_message(chat_id, "🎙 سرویس صوتی در دسترس نیست. لطفاً متن بنویسید یا کمی بعد تلاش کنید.")
         return
     if not transcript:
+        if charged:
+            await deps.credits.add(user_id, 1, "refund:stt")
         await bot.send_message(chat_id, "🎙 متن ویس قابل تشخیص نبود. لطفاً واضح‌تر و نزدیک‌تر به میکروفون بگویید.")
         return
 

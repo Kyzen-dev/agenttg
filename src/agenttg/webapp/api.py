@@ -1,23 +1,80 @@
 """FastAPI backend for the Telegram Mini App (settings / memories / dashboard)."""
 from __future__ import annotations
 
+import asyncio
+import subprocess
+import sys
+import time
 from pathlib import Path
 
+import aiosqlite
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from agenttg.agent import Deps
 from agenttg.telegram.auth import is_admin, is_allowed
-from agenttg.telegram.handlers import on_settings_toggle, voice_mode_of
+from agenttg.telegram.handlers import on_model_set, on_settings_toggle, voice_mode_of
 from agenttg.telegram_actions.audit import AuditLog
 from agenttg.telegram_actions.server import actions_db_path
+from agenttg.usage import empty_summary
 from agenttg.voice.cilla import CillaVoiceClient, VoiceUnavailableError
 from agenttg.voice.spoken import prepare_spoken_text
-from agenttg.webapp.security import InitDataError, validate_init_data
+from agenttg.webapp.security import InitDataError, media_token, validate_init_data, verify_media_token
+
+ROOT = Path(__file__).resolve().parents[3]
+WEBAPP_STARTED = time.time()
+
+
+async def _count_conversations(db_path: Path) -> int:
+    """تعداد گفتگوهای متمایز ذخیره‌شده در checkpointer (برای داشبورد)."""
+    try:
+        if not db_path.exists():
+            return 0
+        async with aiosqlite.connect(f"file:{db_path}?mode=ro", uri=True) as db:
+            async with db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='checkpoints'"
+            ) as cur:
+                if not await cur.fetchone():
+                    return 0
+            async with db.execute("SELECT COUNT(DISTINCT thread_id) FROM checkpoints") as cur:
+                row = await cur.fetchone()
+        return int(row[0] or 0) if row else 0
+    except Exception:
+        return 0
 
 
 def create_webapp(deps: Deps) -> FastAPI:
-    app = FastAPI(title="AgentTg Mini App", docs_url=None, redoc_url=None)
+    app = FastAPI(title="AgentTg Mini App", docs_url=None, redoc_url=None, openapi_url=None)
+
+    def _require_admin(user: dict) -> None:
+        if not is_admin(deps.settings, user["id"]):
+            raise HTTPException(status_code=403, detail="⛔ فقط مالک ربات")
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; "
+            "script-src 'self' https://telegram.org; "
+            "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+            "font-src https://cdn.jsdelivr.net; "
+            "img-src 'self' data: blob:; "
+            "media-src 'self' blob:; "
+            "connect-src 'self'; "
+            "frame-ancestors 'self' https://telegram.org https://*.telegram.org; "
+            "base-uri 'self'; object-src 'none'"
+        )
+        if request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.get("/healthz")
+    async def healthz():
+        return {"ok": True}
 
     def current_user(request: Request) -> dict:
         try:
@@ -43,6 +100,7 @@ def create_webapp(deps: Deps) -> FastAPI:
             "voice_service": voice_status,
             "mcp_servers": list(deps.settings.mcp_servers),
             "is_admin": admin,
+            "credits": await deps.credits.balance(uid) if deps.credits is not None else 0,
         }
         if admin:
             audit = AuditLog(actions_db_path(deps.settings))
@@ -57,12 +115,17 @@ def create_webapp(deps: Deps) -> FastAPI:
     @app.get("/api/webapp/settings")
     async def get_settings(user: dict = Depends(current_user)):
         uid = user["id"]
+        stored = await deps.settings_store.get(uid) if deps.settings_store is not None else {}
         return {
-            "voice_mode": voice_mode_of(deps, uid),
-            "voice_model": deps.settings.voice.model,
-            "voice_name": deps.settings.voice.voice,
+            "voice_mode": stored.get("voice_mode", voice_mode_of(deps, uid)),
+            "voice_model": stored.get("tts_model", deps.settings.voice.model),
+            "voice_name": stored.get("tts_voice", deps.settings.voice.voice),
             "main_model": deps.settings.models.main,
-            "persona": {"name": deps.settings.persona.name, "tone": deps.settings.persona.tone},
+            "persona": {
+                "name": stored.get("persona_name", deps.settings.persona.name),
+                "tone": stored.get("persona_tone", deps.settings.persona.tone),
+            },
+            "language": stored.get("language", "fa"),
             "is_admin": is_admin(deps.settings, uid),
         }
 
@@ -71,12 +134,55 @@ def create_webapp(deps: Deps) -> FastAPI:
         mode = payload.get("voice_mode")
         if mode is not None and not await on_settings_toggle(deps, mode, user["id"]):
             raise HTTPException(status_code=400, detail="حالت نامعتبر")
+        fields = {}
+        if payload.get("tts_model") is not None:
+            if payload["tts_model"] not in ("mini", "lite"):
+                raise HTTPException(status_code=400, detail="مدل صوتی نامعتبر است")
+            fields["tts_model"] = payload["tts_model"]
+        if payload.get("tts_voice") is not None:
+            if payload["tts_voice"] not in ("parisa.wav", "voice1.wav", "voice2.wav"):
+                raise HTTPException(status_code=400, detail="صدای انتخاب‌شده نامعتبر است")
+            fields["tts_voice"] = payload["tts_voice"]
+        if payload.get("language") is not None:
+            language = str(payload["language"]).strip().lower()
+            if language not in ("fa", "en"):
+                raise HTTPException(status_code=400, detail="زبان نامعتبر است")
+            fields["language"] = language
+        if payload.get("persona_name") is not None:
+            name = str(payload["persona_name"]).strip()
+            if not 1 <= len(name) <= 40:
+                raise HTTPException(status_code=400, detail="نام دستیار باید بین ۱ تا ۴۰ کاراکتر باشد")
+            fields["persona_name"] = name
+        if payload.get("persona_tone") is not None:
+            tone = str(payload["persona_tone"]).strip()
+            if not 1 <= len(tone) <= 80:
+                raise HTTPException(status_code=400, detail="لحن دستیار باید بین ۱ تا ۸۰ کاراکتر باشد")
+            fields["persona_tone"] = tone
+        if payload.get("main_model") is not None:
+            if not is_admin(deps.settings, user["id"]):
+                raise HTTPException(status_code=403, detail="⛔ فقط مالک می‌تواند مدل را تغییر دهد")
+            model_spec = str(payload["main_model"]).strip()
+            if not model_spec:
+                raise HTTPException(status_code=400, detail="نام مدل خالی است")
+            message = await on_model_set(deps, model_spec, user["id"])
+            if not message.startswith("✅"):
+                raise HTTPException(status_code=400, detail=message)
+        if fields and deps.settings_store is not None:
+            await deps.settings_store.set(user["id"], **fields)
         return {"ok": True}
 
     @app.get("/api/webapp/memories")
     async def list_memories(user: dict = Depends(current_user)):
         facts = await deps.memory.list_facts(user["id"])
-        return [{"key": f.key, "text": f.text, "category": f.category} for f in facts]
+        return [
+            {
+                "key": f.key,
+                "text": f.text,
+                "category": f.category,
+                "created_at": f.created_at.isoformat(),
+            }
+            for f in facts
+        ]
 
     @app.post("/api/webapp/memories")
     async def add_memory(payload: dict, user: dict = Depends(current_user)):
@@ -93,6 +199,7 @@ def create_webapp(deps: Deps) -> FastAPI:
 
     @app.post("/api/webapp/tts")
     async def tts(payload: dict, user: dict = Depends(current_user)):
+        charged = False
         if not is_admin(deps.settings, user["id"]):
             allowed, retry_after = deps.rate_limiter.check(user["id"])
             if not allowed:
@@ -114,13 +221,24 @@ def create_webapp(deps: Deps) -> FastAPI:
                 status_code=400,
                 detail="فقط متن فارسی پشتیبانی می‌شود؛ کلمات انگلیسی و ایموجی حذف می‌شوند",
             )
+        if not is_admin(deps.settings, user["id"]) and deps.credits is not None:
+            if not await deps.credits.spend(user["id"], 1, "webapp_tts"):
+                raise HTTPException(status_code=402, detail="⭐ اعتبار کافی نیست؛ در ربات /buy را بزن.")
+            charged = True
         try:
             async with deps.voice_lock:
                 wav = await CillaVoiceClient(deps.settings.voice.cilla_base_url).synthesize(
                     text, model=model, voice=voice
                 )
         except VoiceUnavailableError as exc:
+            if charged:
+                await deps.credits.add(user["id"], 1, "refund:webapp_tts")
             raise HTTPException(status_code=503, detail="سرویس صوتی در دسترس نیست") from exc
+        if deps.voice_assets is not None:
+            try:
+                await deps.voice_assets.add(user["id"], wav, raw_text, model, voice)
+            except Exception:
+                pass
         return Response(content=wav, media_type="audio/wav")
 
     @app.delete("/api/webapp/memories/{key}")
@@ -130,21 +248,52 @@ def create_webapp(deps: Deps) -> FastAPI:
 
     @app.get("/api/webapp/voice-history")
     async def voice_history(user: dict = Depends(current_user)):
-        try:
-            rows = await CillaVoiceClient(deps.settings.voice.cilla_base_url).history(30)
-        except VoiceUnavailableError as exc:
-            raise HTTPException(status_code=503, detail="سرویس صوتی در دسترس نیست") from exc
-        base = deps.settings.voice.cilla_base_url.rstrip("/")
-        return [
-            {
-                "filename": row["filename"],
-                "created": row.get("created", ""),
-                "duration": row.get("duration", 0),
-                "size_kb": row.get("size_kb", 0),
-                "play_url": f"{base}/api/outputs/{row['filename']}",
-            }
-            for row in rows
-        ]
+        if deps.voice_assets is None:
+            return []
+        rows = await deps.voice_assets.list(user["id"])
+        token = deps.settings.bot.token
+        result = []
+        for row in rows:
+            expires, signature = media_token(token, user["id"], row["id"])
+            result.append({
+                "id": row["id"],
+                "text": row["text"],
+                "model": row["model"],
+                "voice": row["voice"],
+                "duration": row["duration"],
+                "size": row["size"],
+                "created": row["created"],
+                "url": f"/api/webapp/voice/{row['id']}?uid={user['id']}&exp={expires}&sig={signature}",
+            })
+        return result
+
+    @app.get("/api/webapp/voice/{asset_id}")
+    async def voice_file(asset_id: str, uid: int = 0, exp: int = 0, sig: str = ""):
+        if deps.voice_assets is None or not verify_media_token(
+            deps.settings.bot.token, uid, asset_id, exp, sig
+        ):
+            raise HTTPException(status_code=403, detail="لینک رسانه منقضی یا نامعتبر است")
+        asset = await deps.voice_assets.get(uid, asset_id)
+        if asset is None or not Path(asset["path"]).exists():
+            raise HTTPException(status_code=404, detail="فایل صوتی پیدا نشد")
+        return FileResponse(asset["path"], media_type="audio/wav", filename=f"{asset_id}.wav")
+
+    @app.delete("/api/webapp/voice/{asset_id}")
+    async def delete_voice(asset_id: str, user: dict = Depends(current_user)):
+        if deps.voice_assets is None:
+            raise HTTPException(status_code=404, detail="فایل صوتی پیدا نشد")
+        ok = await deps.voice_assets.delete(user["id"], asset_id)
+        return {"ok": ok}
+
+    async def _usage_and_conversations():
+        usage = (
+            await deps.usage_store.summary(7)
+            if deps.usage_store is not None
+            else empty_summary(7)
+        )
+        usage = {**usage, "currency": deps.settings.models.pricing_currency}
+        conversations = await _count_conversations(Path(deps.settings.db.sqlite_path))
+        return usage, conversations
 
     @app.get("/api/webapp/dashboard")
     async def dashboard(user: dict = Depends(current_user)):
@@ -156,6 +305,7 @@ def create_webapp(deps: Deps) -> FastAPI:
             voice_status = {"status": "down"}
         audit = AuditLog(actions_db_path(deps.settings))
         await audit.setup()
+        usage, conversations = await _usage_and_conversations()
         return {
             "models": {"main": deps.settings.models.main, "utility": deps.settings.models.utility},
             "voice_service": voice_status,
@@ -165,7 +315,123 @@ def create_webapp(deps: Deps) -> FastAPI:
                 "allowed": len(deps.settings.bot.allowed_user_ids),
                 "admins": len(deps.settings.bot.admin_ids),
             },
+            "usage": usage,
+            "conversations": conversations,
         }
+
+    @app.get("/api/webapp/admin/status")
+    async def admin_status(user: dict = Depends(current_user)):
+        _require_admin(user)
+        try:
+            voice_status = await CillaVoiceClient(deps.settings.voice.cilla_base_url).status()
+        except Exception:
+            voice_status = {"status": "down"}
+        audit = AuditLog(actions_db_path(deps.settings))
+        await audit.setup()
+        logs = ROOT / "logs"
+        hb = logs / "bot.heartbeat"
+        wd = logs / "watchdog.heartbeat"
+        now = time.time()
+        usage, conversations = await _usage_and_conversations()
+        return {
+            "models": {"main": deps.settings.models.main, "utility": deps.settings.models.utility},
+            "voice_service": voice_status,
+            "mcp_servers": list(deps.settings.mcp_servers),
+            "audit": await audit.recent(50),
+            "users": {
+                "admins": list(deps.settings.bot.admin_ids),
+                "allowed": list(deps.settings.bot.allowed_user_ids),
+            },
+            "uptime_s": int(now - WEBAPP_STARTED),
+            "heartbeat_age": round(now - hb.stat().st_mtime, 1) if hb.exists() else None,
+            "watchdog_age": round(now - wd.stat().st_mtime, 1) if wd.exists() else None,
+            "public_url": deps.settings.webapp.public_url,
+            "usage": usage,
+            "conversations": conversations,
+        }
+
+    @app.get("/api/webapp/admin/logs")
+    async def admin_logs(source: str = "agenttg", lines: int = 80, user: dict = Depends(current_user)):
+        _require_admin(user)
+        count = max(10, min(int(lines), 200))
+        logs = ROOT / "logs"
+        if source == "watchdog":
+            path = logs / "watchdog.log"
+        elif source == "bot":
+            candidates = sorted(logs.glob("bot-*.err.log"), key=lambda p: p.stat().st_mtime, reverse=True)
+            path = candidates[0] if candidates else None
+        else:
+            path = logs / "agenttg.log"
+        if path is None or not path.exists():
+            return {"source": source, "lines": []}
+        try:
+            content = path.read_text(encoding="utf-8", errors="replace").splitlines()[-count:]
+        except OSError:
+            content = []
+        return {"source": source, "path": path.name, "lines": content}
+
+    @app.post("/api/webapp/admin/restart")
+    async def admin_restart(payload: dict, user: dict = Depends(current_user)):
+        _require_admin(user)
+        target = str(payload.get("target", "bot")).lower()
+        if target not in ("bot", "cilla", "all"):
+            raise HTTPException(status_code=400, detail="هدف نامعتبر است")
+        logs = ROOT / "logs"
+        logs.mkdir(parents=True, exist_ok=True)
+        wd = logs / "watchdog.heartbeat"
+        if not wd.exists() or time.time() - wd.stat().st_mtime > 180:
+            raise HTTPException(status_code=503, detail="watchdog فعال نیست؛ از AgentTg-Control.bat استفاده کن")
+        (logs / "control.request").write_text(target, encoding="ascii")
+        return {"ok": True, "target": target, "message": "درخواست ثبت شد؛ تا ۶۰ ثانیه اعمال می‌شود."}
+
+    @app.post("/api/webapp/admin/backup")
+    async def admin_backup(user: dict = Depends(current_user)):
+        _require_admin(user)
+        script = ROOT / "scripts" / "backup.py"
+        try:
+            proc = await asyncio.to_thread(
+                subprocess.run,
+                [sys.executable, str(script)],
+                cwd=str(ROOT),
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"اجرای بکاپ ناموفق بود: {type(exc).__name__}") from exc
+        lines = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip().splitlines()[-10:]
+        if proc.returncode != 0:
+            raise HTTPException(status_code=500, detail="بکاپ ناموفق بود")
+        return {"ok": True, "lines": lines}
+
+    @app.get("/api/webapp/admin/credits")
+    async def admin_credit_list(user: dict = Depends(current_user)):
+        _require_admin(user)
+        ids = sorted(set(list(deps.settings.bot.admin_ids) + list(deps.settings.bot.allowed_user_ids)))
+        rows = []
+        for uid in ids:
+            balance = await deps.credits.balance(uid) if deps.credits is not None else 0
+            rows.append({"user_id": uid, "credits": balance})
+        return rows
+
+    @app.post("/api/webapp/admin/credits")
+    async def admin_credit_add(payload: dict, user: dict = Depends(current_user)):
+        _require_admin(user)
+        try:
+            target = int(payload.get("user_id"))
+            amount = int(payload.get("amount"))
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="شناسه و مقدار باید عددی باشند") from exc
+        if amount <= 0 or amount > 10000:
+            raise HTTPException(status_code=400, detail="مقدار اعتبار باید بین ۱ تا ۱۰۰۰۰ باشد")
+        if deps.credits is None:
+            raise HTTPException(status_code=503, detail="سامانهٔ اعتبار آماده نیست")
+        reason = str(payload.get("reason") or "manual")[:60]
+        balance = await deps.credits.add(target, amount, f"admin:{user['id']}:{reason}")
+        audit = AuditLog(actions_db_path(deps.settings))
+        await audit.setup()
+        await audit.record(user["id"], "admin_credit", str(target), "done", params=f"+{amount} {reason}")
+        return {"ok": True, "user_id": target, "credits": balance}
 
     static_dir = Path(__file__).parent / "static"
     app.mount("/", StaticFiles(directory=static_dir, html=True), name="static")

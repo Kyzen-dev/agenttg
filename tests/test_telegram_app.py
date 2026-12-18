@@ -1,6 +1,8 @@
+from types import SimpleNamespace
+
 from telegram.ext import CommandHandler
 
-from agenttg.telegram.app import build_application, commands_for
+from agenttg.telegram.app import build_application, commands_for, initialize_runtime
 from tests.test_telegram_handlers import make_deps
 
 
@@ -16,6 +18,55 @@ def test_build_application_registers_handlers(settings):
 def test_commands_for_scopes():
     base = commands_for(False)
     admin = commands_for(True)
-    assert len(base) == 5
-    assert len(admin) == 8
+    assert len(base) == 12
+    assert len(admin) == 15
+    assert ("buy", "خرید اعتبار") in base
+    assert ("summary", "خلاصهٔ چت گروه") in base
+    assert ("stop", "توقف پاسخ") in base
     assert ("model", "تغییر مدل") in admin
+
+
+async def test_cmd_stop_sets_flag_and_replies(settings):
+    from agenttg.telegram import app as app_module
+
+    deps = make_deps(settings)
+    replies = []
+
+    class Msg:
+        async def reply_text(self, text, **kw):
+            replies.append(text)
+
+    update = SimpleNamespace(
+        effective_chat=SimpleNamespace(id=222, type="private"),
+        effective_user=SimpleNamespace(id=222),
+        effective_message=Msg(),
+        message=Msg(),
+    )
+    context = SimpleNamespace(bot_data={"deps": deps}, bot=None, args=[])
+    await app_module._cmd_stop(update, context)
+    assert deps.user_state[222]["stop"] is True
+    assert "⛔" in replies[0]
+
+
+async def test_initialize_runtime_sets_approvals_and_is_idempotent(settings, tmp_path):
+    deps = make_deps(settings)
+    deps.settings.db.sqlite_path = tmp_path / "core.db"
+
+    class FakeBot:
+        def __init__(self):
+            self.command_calls = 0
+
+        async def set_my_commands(self, commands, scope=None):
+            self.command_calls += 1
+
+        async def set_chat_menu_button(self, menu_button=None):
+            return None
+
+    bot = FakeBot()
+    app = SimpleNamespace(bot_data={"settings": deps.settings, "deps": deps}, bot=bot)
+    await initialize_runtime(app)
+    assert "approvals" in app.bot_data
+    assert "journal" in app.bot_data
+    first_calls = bot.command_calls
+    await initialize_runtime(app)
+    assert bot.command_calls == first_calls  # idempotent

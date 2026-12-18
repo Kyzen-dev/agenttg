@@ -1,196 +1,59 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="fa" dir="rtl">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#0B1220" />
-  <title>اتاق فرمان دستیار</title>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=5" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="theme-color" content="#0E1319" />
+  <title>AgentTg — دستیار هوشمند</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230E1319'/%3E%3Cpath d='M16 20h32a6 6 0 0 1 6 6v14a6 6 0 0 1-6 6H30l-8 8v-8h-6a6 6 0 0 1-6-6V26a6 6 0 0 1 6-6z' fill='%230F766E'/%3E%3Cpath d='M40 24l2.4 5.6L48 32l-5.6 2.4L40 40l-2.4-5.6L32 32l5.6-2.4z' fill='%23F5B301'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css" />
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=2026-12-18-usage" />
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
-  <div class="app-shell">
-    <aside class="side-rail" aria-label="ناوبری اصلی">
-      <div class="brand">
-        <span class="brand-mark" aria-hidden="true">⌁</span>
-        <div><strong>اتاق فرمان</strong><small>دستیار شخصی تو</small></div>
-      </div>
-      <nav class="rail-nav" id="rail-nav">
-        <button class="nav-item active" data-page="home" aria-selected="true"><span>⌂</span> خانه</button>
-        <button class="nav-item" data-page="memories" aria-selected="false"><span>◉</span> حافظه</button>
-        <button class="nav-item" data-page="voice" aria-selected="false"><span>♪</span> صدا</button>
-        <button class="nav-item" data-page="history" aria-selected="false"><span>🕘</span> تاریخچه</button>
-        <button class="nav-item" data-page="settings" aria-selected="false"><span>⚙</span> تنظیمات</button>
-      </nav>
-      <div class="rail-foot">فارسی، امن، شخصی</div>
-    </aside>
+  <svg class="sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.8 12 3l9 7.8V21a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></symbol>
+    <symbol id="i-memory" viewBox="0 0 24 24"><path d="M9 4a3 3 0 0 1 6 0v1h2a3 3 0 0 1 3 3v3h1a3 3 0 0 1 0 6h-1v3a3 3 0 0 1-3 3h-2v-1a3 3 0 0 0-6 0v1H7a3 3 0 0 1-3-3v-3H3a3 3 0 0 1 0-6h1V8a3 3 0 0 1 3-3h2z"/></symbol>
+    <symbol id="i-voice" viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11m0 0 4-4m-4 4-4-4M5 20h14"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/></symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 9a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 15-5-5L5 20"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v6c0 5 3 8 7 9 4-1 7-4 7-9V6z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4l10-10a2.8 2.8 0 0 0-4-4L4 16z"/><path d="m13 7 4 4"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-5 4V7a2 2 0 0 1 2-2z"/></symbol>
+  </svg>
 
-    <div class="app-content">
-      <header class="mobile-brand">
-        <span class="brand-mark" aria-hidden="true">⌁</span>
-        <div><strong>اتاق فرمان</strong><small>دستیار شخصی تو</small></div>
-        <span id="header-status" class="status-dot" title="وضعیت سرویس"></span>
-      </header>
-
-      <main>
-        <div id="fatal" class="fatal-card" hidden role="alert">
-          <h2>پنل از داخل تلگرام باز شود</h2>
-          <p>برای امنیت داده‌ها، این پنل فقط با پیوند رسمی ربات باز می‌شود. در تلگرام به @FjAgentbot برو و دکمهٔ 🎛 پنل را بزن.</p>
-          <button type="button" id="fatal-retry" class="primary">تلاش دوباره</button>
-        </div>
-        <!-- 🏠 خانه -->
-        <section id="page-home" class="page active" aria-labelledby="home-title">
-          <div class="hero">
-            <div class="hero-copy">
-              <p class="eyebrow">اتاق فرمان صوتی فارسی</p>
-              <h1 id="home-title">دستیارت آماده‌ست.</h1>
-              <p class="hero-sub">گفتگو، حافظه، جستجو و صدا — همه در یک جای آرام.</p>
-              <div class="hero-model"><span>مدل فعال</span><strong id="hero-model" dir="ltr">…</strong></div>
-            </div>
-            <div class="voice-orb" aria-hidden="true">
-              <div class="orb-ring"></div>
-              <div class="waveform">
-                <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
-              </div>
-              <span id="hero-service">در حال اتصال…</span>
-            </div>
-          </div>
-
-          <div class="section-heading"><h2>وضعیت سیستم</h2><span>زنده، از backend</span></div>
-          <div class="stats-grid" id="stats-grid" aria-live="polite"></div>
-
-          <div class="section-heading"><h2>سرورهای MCP</h2><span>ابزارهای متصل</span></div>
-          <div class="card mcp-card" id="mcp-list"></div>
-
-          <div id="admin-zone" hidden>
-            <div class="section-heading"><h2>آخرین اکشن‌های حساس</h2><span>فقط مالک</span></div>
-            <div class="card" id="audit-list"></div>
-          </div>
-        </section>
-
-        <!-- 🧠 حافظه -->
-        <section id="page-memories" class="page" aria-labelledby="memory-title" hidden>
-          <div class="page-heading">
-            <div><p class="eyebrow">حافظهٔ بلندمدت</p><h1 id="memory-title">چیزهایی که به‌خاطرم هست.</h1></div>
-            <span class="count-badge" id="memory-count">۰</span>
-          </div>
-
-          <form class="card composer" id="memory-form">
-            <label for="memory-text">یک واقعیت ماندگار اضافه کن</label>
-            <textarea id="memory-text" rows="3" maxlength="500" placeholder="مثلاً: ترجیح می‌دهم پاسخ‌ها کوتاه و با مثال باشند" required></textarea>
-            <div class="composer-row">
-              <div>
-                <label for="memory-category">دسته</label>
-                <select id="memory-category">
-                  <option value="عمومی">عمومی</option>
-                  <option value="هویت">هویت</option>
-                  <option value="ترجیحات">ترجیحات</option>
-                  <option value="پروژه">پروژه</option>
-                  <option value="تصمیم">تصمیم</option>
-                </select>
-              </div>
-              <button class="primary" type="submit">ذخیره در حافظه</button>
-            </div>
-          </form>
-
-          <div class="search-field">
-            <span aria-hidden="true">⌕</span>
-            <input id="memory-search" type="search" aria-label="جستجو در حافظه" placeholder="جستجو در حافظه…" />
-          </div>
-          <div id="memory-list" class="memory-list" aria-live="polite"></div>
-          <div id="memory-empty" class="empty" hidden>
-            <span class="empty-glyph" aria-hidden="true">◉</span>
-            <h2>هنوز چیزی به‌خاطرم نیست.</h2>
-            <p>اولین واقعیت را از فرم بالا اضافه کن، یا در گفتگو با ربات بگو به‌خاطر بسپارد.</p>
-          </div>
-        </section>
-
-        <!-- 🎙 صدا -->
-        <section id="page-voice" class="page" aria-labelledby="voice-title" hidden>
-          <div class="page-heading">
-            <div><p class="eyebrow">استودیوی کوچک صدا</p><h1 id="voice-title">متنت را بشنو.</h1></div>
-          </div>
-          <div class="voice-studio card">
-            <div class="studio-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
-            <label for="tts-text">متن فارسی برای تبدیل به گفتار</label>
-            <textarea id="tts-text" rows="5" maxlength="600" placeholder="سلام! من دستیار شخصی تو هستم. امروز چه کاری برایت انجام دهم؟" required></textarea>
-            <div class="field-group">
-              <span class="field-label">مدل سنتز</span>
-              <div class="segmented" id="tts-model" role="radiogroup" aria-label="مدل سنتز">
-                <button type="button" data-value="mini" role="radio" aria-checked="false" aria-label="Mini سریع">Mini · سریع</button>
-                <button type="button" data-value="lite" class="selected" role="radio" aria-checked="true" aria-label="Lite شفاف">Lite · شفاف</button>
-              </div>
-            </div>
-            <div class="field-group">
-              <label for="tts-voice">صدای گوینده</label>
-              <select id="tts-voice">
-                <option value="parisa.wav">پریسا · زن</option>
-                <option value="voice1.wav">سارا · زن</option>
-                <option value="voice2.wav">امیر · مرد</option>
-              </select>
-            </div>
-            <button class="primary generate" id="tts-generate" type="button">تولید و پخش صدا <span aria-hidden="true">♪</span></button>
-            <div id="audio-result" class="audio-result" hidden>
-              <audio id="audio-player" controls preload="auto"></audio>
-            </div>
-          </div>
-          <p class="quiet-note">تولید روی CPU محلی انجام می‌شود؛ چند ثانیه صبر لازم است.</p>
-        </section>
-
-        <!-- 🕘 تاریخچه صدا -->
-        <section id="page-history" class="page" aria-labelledby="history-title" hidden>
-          <div class="page-heading">
-            <div><p class="eyebrow">آرشیو تولید صدا</p><h1 id="history-title">صداهای تولیدشده.</h1></div>
-            <span class="count-badge" id="history-count">۰</span>
-          </div>
-          <div id="history-list" class="history-list" aria-live="polite"></div>
-          <div id="history-empty" class="empty" hidden>
-            <span class="empty-glyph" aria-hidden="true">🕘</span>
-            <h2>هنوز صدایی نساخته‌ای.</h2>
-            <p>از صفحهٔ صدا، اولین فایلت را بساز تا اینجا بتوانی همه را بشنوی.</p>
-          </div>
-        </section>
-
-        <!-- ⚙️ تنظیمات -->
-        <section id="page-settings" class="page" aria-labelledby="settings-title" hidden>
-          <div class="page-heading">
-            <div><p class="eyebrow">تنظیمات شخصی</p><h1 id="settings-title">دستیار، مثل خودت.</h1></div>
-          </div>
-          <div class="card">
-            <h2>حالت پاسخ صوتی</h2>
-            <div class="segmented" id="voice-mode" role="radiogroup" aria-label="حالت پاسخ صوتی">
-              <button type="button" data-value="off" role="radio" aria-checked="false">خاموش</button>
-              <button type="button" data-value="auto" role="radio" aria-checked="false">خودکار</button>
-              <button type="button" data-value="on" role="radio" aria-checked="false">همیشه</button>
-            </div>
-            <p class="hint">در حالت خودکار، ویس می‌فرستی و پاسخ هم صوتی می‌آید.</p>
-            <button class="primary" id="settings-save" type="button">ذخیره تغییرات</button>
-          </div>
-          <div class="card details-card">
-            <h2>مدل سنتز و پرسونا</h2>
-            <dl class="details-list">
-              <div><dt>مدل سنتز</dt><dd id="voice-model">—</dd></div>
-              <div><dt>صدای پیش‌فرض</dt><dd id="voice-name">—</dd></div>
-              <div><dt>مدل زبانی</dt><dd id="main-model" dir="ltr">—</dd></div>
-              <div><dt>نام دستیار</dt><dd id="persona-name">—</dd></div>
-              <div><dt>لحن</dt><dd id="persona-tone">—</dd></div>
-            </dl>
-          </div>
-        </section>
-      </main>
-    </div>
-
-    <nav class="bottom-nav" id="bottom-nav" aria-label="ناوبری اصلی موبایل">
-      <button class="nav-item active" data-page="home" aria-selected="true"><span>⌂</span><small>خانه</small></button>
-      <button class="nav-item" data-page="memories" aria-selected="false"><span>◉</span><small>حافظه</small></button>
-      <button class="nav-item" data-page="voice" aria-selected="false"><span>♪</span><small>صدا</small></button>
-      <button class="nav-item" data-page="history" aria-selected="false"><span>🕘</span><small>تاریخچه</small></button>
-      <button class="nav-item" data-page="settings" aria-selected="false"><span>⚙</span><small>تنظیمات</small></button>
-    </nav>
+  <div id="boot" class="boot" role="status" aria-live="polite">
+    <div class="brand-mark" aria-hidden="true"><svg><use href="#i-spark"/></svg></div>
+    <div class="boot-title">AgentTg</div>
+    <div class="boot-sub">در حال آماده‌سازی…</div>
+    <div class="skeleton skeleton-line" style="width:180px;margin-top:18px"></div>
   </div>
 
-  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
-  <script src="app.js"></script>
+  <div id="app" class="app" hidden>
+    <header id="topbar" class="topbar"></header>
+    <main id="main" class="main" tabindex="-1"></main>
+    <nav id="bottomnav" class="bottom-nav" aria-label="ناوبری اصلی"></nav>
+  </div>
+
+  <div id="toast-host" class="toast-host" aria-live="polite" aria-atomic="false"></div>
+  <div id="sheet-host"></div>
+  <div id="dialog-host"></div>
+
+  <script src="app.js?v=2026-12-18-usage"></script>
 </body>
 </html>

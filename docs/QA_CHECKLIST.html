@@ -1,0 +1,493 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230B1220'/%3E%3Cpath d='M16 20h32a6 6 0 0 1 6 6v14a6 6 0 0 1-6 6H30l-8 8v-8h-6a6 6 0 0 1-6-6V26a6 6 0 0 1 6-6z' fill='%230F766E'/%3E%3Cpath d='M40 24l2.4 5.6L48 32l-5.6 2.4L40 40l-2.4-5.6L32 32l5.6-2.4z' fill='%23F5B301'/%3E%3C/svg%3E">
+<title>چک‌لیست انتشار AgentTg</title>
+<style>
+  :root {
+    --bg: #f5f6f7;
+    --card: #ffffff;
+    --fg: #17181a;
+    --muted: #646a73;
+    --line: #e2e4e8;
+    --accent: #0f766e;
+    --accent-2: #f5b301;
+    --ok: #157347;
+    --bad: #b42318;
+    --warn: #b45309;
+    --code: #f0f1f3;
+    --shadow: 0 1px 2px rgba(0,0,0,.06), 0 8px 24px rgba(0,0,0,.04);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #101216;
+      --card: #181b20;
+      --fg: #eceef1;
+      --muted: #9aa1aa;
+      --line: #2a2e35;
+      --accent: #2dd4bf;
+      --accent-2: #fbbf24;
+      --ok: #4ade80;
+      --bad: #f87171;
+      --warn: #fbbf24;
+      --code: #22262d;
+      --shadow: 0 1px 2px rgba(0,0,0,.4);
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: Vazirmatn, "Segoe UI", Tahoma, sans-serif;
+    line-height: 1.9;
+    font-size: 15px;
+  }
+  header.top {
+    position: sticky; top: 0; z-index: 20;
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--line);
+    padding: 14px 20px 12px;
+  }
+  .wrap { max-width: 1000px; margin: 0 auto; }
+  .topline { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+  h1 { font-size: 20px; margin: 0; line-height: 1.5; }
+  .sub { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+  .progress { display: flex; align-items: center; gap: 10px; min-width: 240px; flex: 1 1 260px; }
+  .bar { flex: 1; height: 10px; background: var(--line); border-radius: 99px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width .25s ease; }
+  .pct { font-variant-numeric: tabular-nums; font-size: 13px; color: var(--muted); white-space: nowrap; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
+  input[type=search], select, textarea {
+    font: inherit; color: var(--fg); background: var(--card);
+    border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; outline: none;
+  }
+  input[type=search] { flex: 1 1 220px; min-width: 180px; }
+  input[type=search]:focus, select:focus, textarea:focus { border-color: var(--accent); }
+  button {
+    font: inherit; cursor: pointer; color: var(--fg); background: var(--card);
+    border: 1px solid var(--line); border-radius: 10px; padding: 7px 12px;
+  }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, var(--line)); }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip { font-size: 12.5px; padding: 5px 10px; border-radius: 99px; border: 1px solid var(--line); background: var(--card); cursor: pointer; }
+  .chip.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+  main { padding: 22px 20px 80px; }
+  section { margin: 0 0 26px; }
+  section > h2 {
+    font-size: 17px; margin: 0 0 10px; padding: 0 0 8px;
+    border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 10px; align-items: baseline;
+  }
+  section > h2 small { color: var(--muted); font-weight: 400; font-size: 12.5px; }
+  .item {
+    background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+    padding: 12px 14px; margin: 10px 0; box-shadow: var(--shadow);
+    transition: border-color .15s ease, opacity .15s ease;
+  }
+  .item.done { border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); }
+  .item.fail { border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); }
+  .item.blocked { border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); }
+  .head { display: flex; gap: 10px; align-items: flex-start; }
+  .head input[type=checkbox] { width: 20px; height: 20px; margin-top: 4px; accent-color: var(--accent); flex: none; }
+  .head label { flex: 1; cursor: pointer; font-weight: 600; }
+  .id { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; margin-left: 6px; font-weight: 400; }
+  .pill { font-size: 11.5px; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+  .pill.done { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); }
+  .pill.fail { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); }
+  .pill.blocked { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); }
+  details { margin: 8px 0 0 30px; }
+  details summary { cursor: pointer; color: var(--accent); font-size: 13px; user-select: none; }
+  .body { margin-top: 8px; color: var(--muted); font-size: 14px; }
+  .body b { color: var(--fg); font-weight: 600; }
+  .body ol { margin: 6px 0; padding-right: 20px; }
+  .body li { margin: 3px 0; }
+  code { direction: ltr; unicode-bidi: isolate; font-family: Consolas, monospace; font-size: 12.5px; background: var(--code); padding: 1px 5px; border-radius: 5px; }
+  .expect { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 8%, var(--card)); border: 1px dashed color-mix(in srgb, var(--accent) 40%, var(--line)); }
+  .note { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .note input[type=text] { flex: 1 1 260px; font: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; color: var(--fg); }
+  .empty { text-align: center; color: var(--muted); padding: 40px 0; }
+  .notice { background: var(--card); border: 1px solid var(--line); border-right: 4px solid var(--warn); border-radius: 14px; padding: 14px 16px; margin-bottom: 24px; box-shadow: var(--shadow); }
+  .notice h2 { font-size: 16px; margin: 0 0 6px; }
+  .notice ol { margin: 8px 0; padding-right: 20px; }
+  .notice li { margin: 3px 0; }
+  .saveinfo { color: var(--muted); font-size: 12px; }
+  footer { color: var(--muted); text-align: center; font-size: 12px; padding: 20px 0 0; }
+  @media print {
+    header.top { position: static; background: none; backdrop-filter: none; }
+    .toolbar, details summary, .note, footer { display: none !important; }
+    details { display: block; }
+    details > .body { display: block !important; }
+    .item { break-inside: avoid; box-shadow: none; }
+    body { background: #fff; color: #000; font-size: 12px; }
+  }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <div class="topline">
+      <div>
+        <h1>چک‌لیست کامل انتشار AgentTg</h1>
+        <div class="sub">آفلاین · ذخیرهٔ خودکار در همین مرورگر · بدون اینترنت</div>
+      </div>
+      <div class="progress">
+        <div class="bar"><i id="bar"></i></div>
+        <span class="pct" id="pct">۰ از ۰</span>
+      </div>
+    </div>
+    <div class="toolbar">
+      <input type="search" id="search" placeholder="جستجو در عنوان، توضیح یا مراحل…">
+      <div class="chips" id="chips">
+        <span class="chip on" data-filter="all">همه</span>
+        <span class="chip" data-filter="todo">انجام‌نشده</span>
+        <span class="chip" data-filter="done">انجام‌شده</span>
+        <span class="chip" data-filter="fail">ردشده</span>
+        <span class="chip" data-filter="blocked">مسدود</span>
+      </div>
+      <button id="export">خروجی JSON</button>
+      <button id="importBtn">ورود JSON</button>
+      <input type="file" id="importFile" accept="application/json" hidden>
+      <button id="print">چاپ</button>
+      <button id="reset" class="danger">پاک‌کردن همه</button>
+    </div>
+    <div class="saveinfo" id="saveinfo"></div>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="notice">
+    <h2>اگر خطای «Too many attempts. Please try again later.» گرفتی</h2>
+    <p>این پیام محدودیت موقت تلگرام برای درخواست کد یا تلاش‌های ورود است، نه باگ ابزار. روش برخورد:</p>
+    <ol>
+      <li>حداقل چند ساعت (بهتر ۲۴ ساعت) هیچ تلاش جدیدی نکن؛ هر تلاش، محدودیت را تمدید می‌کند.</li>
+      <li>کد را از پیام رسمی تلگرام (حساب Telegram، نه SMS) بردار و همان بار اول درست وارد کن.</li>
+      <li>VPN/پروکسی را خاموش کن و با همان شبکه‌ای که کد را گرفتی وارد شو.</li>
+      <li>اگر روی صفحهٔ my.telegram.org است، مرورگر/شبکهٔ دیگر یا حالت ناشناس را امتحان کن و درخواست ساخت اپ را تکرار نکن.</li>
+      <li>اگر رمز دوم (2FA) را چند بار اشتباه زدی، صبر کن؛ تلاش‌ها شمارش می‌شوند.</li>
+      <li>برای کاهش ریسک، این اتصال را روی یک اکانت تلگرام جداگانه انجام بده.</li>
+    </ol>
+  </div>
+
+  <div id="list"></div>
+  <div class="empty" id="empty" hidden>موردی با این فیلتر پیدا نشد.</div>
+  <footer>AgentTg — QA Checklist · نسخهٔ آفلاین</footer>
+</main>
+
+<script>
+const KEY = "agenttg-qa-checklist-v1";
+const DATA = [
+  { id: "s0", title: "۰) راه‌اندازی و لاگین", items: [
+    { id: "S1", title: "ساخت اپ در my.telegram.org", desc: "صفحهٔ Register an app برای گرفتن api_id و api_hash.", steps: ["وارد my.telegram.org/apps شو.", "App title: AgentTg Assistant (بدون کلمهٔ Telegram).", "Short name: agenttg (۵ تا ۳۲ کاراکتر).", "URL: https://faramarzky.loc.cc و Platform: Other/Desktop.", "Terms را بپذیر و Create application بزن."], expect: "api_id و api_hash نمایش داده می‌شوند." },
+    { id: "S2", title: "پر کردن فایل .env", desc: "مقادیر نباید داخل ریپو یا چت عمومی قرار بگیرند.", steps: ["فایل C:\\Users\\g\\Tools\\Telegram-mcp\\.env را باز کن.", "TELEGRAM_API_ID و TELEGRAM_API_HASH را پر کن.", "TELEGRAM_ALLOWED_CHAT_IDS را با شناسهٔ چت خودت محدود کن."], expect: "فایل ذخیره شود و در git نباشد." },
+    { id: "S3", title: "لاگین تعاملی Telegram-MCP", desc: "لاگین باید یک‌بار و با صبر انجام شود.", steps: ["در ترمینال معمولی: telegram-mcp.exe --config .env login --account default", "شماره، کد پیام رسمی و رمز دوم را وارد کن.", "اگر Too many attempts دیدی، ۲۴ ساعت صبر کن."], expect: "پیام موفقیت login و ساخت session." },
+    { id: "S4", title: "بررسی اکانت", desc: "بدون نمایش رمز یا session.", steps: ["telegram-mcp.exe --config .env accounts --json", "نام و وضعیت اکانت default را ببین."], expect: "اکانت default با وضعیت authorized." },
+    { id: "S5", title: "ری‌استارت ربات", desc: "ابزارهای personal_ فقط بعد از لاگین کار می‌کنند.", steps: ["ربات را ری‌استارت کن.", "در لاگ ببین telegram-mcp متصل شده.", "با مالک بودن، یک ابزار personal_ صدا بزن."], expect: "۱۲ ابزار personal_ بارگذاری و فقط برای مالک مجاز." },
+    { id: "S6", title: "سلامت دامنه و Mini App", desc: "اتصال عمومی باید پایدار باشد.", steps: ["https://faramarzky.loc.cc را باز کن.", "دکمهٔ 🎛 پنل را از تلگرام بزن.", "SSL و initData را چک کن."], expect: "HTTP 200 و باز شدن Mini App." }
+  ]},
+  { id: "a", title: "A) شروع و منو", items: [
+    { id: "A1", title: "منوی /start", desc: "نقطهٔ ورود کاربر.", steps: ["/start را بفرست.", "همهٔ ۹ دکمه را ببین."], expect: "همهٔ دکمه‌ها بدون خطا و با متن فارسی." },
+    { id: "A2", title: "بازگشت در منوها", desc: "هیچ صفحه‌ای dead-end نباشد.", steps: ["وارد هر زیرمنو شو.", "دکمهٔ ◀ بازگشت را بزن."], expect: "بازگشت به منوی قبلی/شروع." },
+    { id: "A3", title: "/help و /settings", desc: "راهنما و تنظیمات.", steps: ["هر دو دستور را بفرست.", "تنظیمات را تغییر بده."], expect: "متن راهنما و ذخیرهٔ تنظیمات." },
+    { id: "A4", title: "کاربر غیرمجاز", desc: "کنترل دسترسی.", steps: ["با اکانتی خارج از allowed_user_ids پیام بده."], expect: "رد دسترسی با پیام فارسی، بدون اجرای دستور." }
+  ]},
+  { id: "b", title: "B) چت و استریم", items: [
+    { id: "B1", title: "پاسخ استریم", desc: "پاسخ باید تدریجی و امن باشد.", steps: ["یک سؤال ساده بپرس.", "به‌روزرسانی پیام را ببین."], expect: "پاسخ کامل و HTML امن." },
+    { id: "B2", title: "توقف پاسخ", desc: "دکمهٔ ⛔ وسط تولید.", steps: ["سؤال طولانی بپرس.", "وسط پاسخ ⛔ را بزن."], expect: "توقف و پیام «لغو شد»." },
+    { id: "B3", title: "خطای provider و تلاش دوباره", desc: "پایداری در قطع سرویس.", steps: ["با قطع شبکه/مدل پاسخ را خراب کن.", "دکمهٔ تلاش دوباره را بزن."], expect: "پیام فارسی + retry موفق بعد از بازگشت سرویس." },
+    { id: "B4", title: "/new", desc: "گفتگوی تازه بدون تاریخچه.", steps: ["چند پیام بفرست.", "/new را بزن.", "دربارهٔ پیام قبلی بپرس."], expect: "پاسخ بدون تکیه بر تاریخچهٔ قبلی." },
+    { id: "B5", title: "پیام بلند", desc: "chunk درست بر اساس UTF-16.", steps: ["پاسخ بلندتر از ۴۰۹۶ کاراکتر بگیر.", "متن فارسی/ایموجی را چک کن."], expect: "چند پیام کامل، بدون بریدگی کاراکتر." },
+    { id: "B6", title: "پیام‌های پشت‌سرهم", desc: "قفل per-chat.", steps: ["سریع سه پیام بفرست."], expect: "پاسخ‌ها به ترتیب و بدون checkpoint خراب." }
+  ]},
+  { id: "c", title: "C) حافظه", items: [
+    { id: "C1", title: "ذخیرهٔ حافظه", desc: "استخراج واقعیت از گفتگو.", steps: ["بنویس: «یادت باشه قهوه دوست دارم».", "بعداً دربارهٔ نوشیدنی بپرس."], expect: "حافظه ذخیره و در پاسخ استفاده شود." },
+    { id: "C2", title: "نمایش /memory", desc: "لیست حافظه‌ها.", steps: ["/memory را بزن."], expect: "لیست با دکمهٔ 🗑." },
+    { id: "C3", title: "حذف حافظه", desc: "حذف باید فوری اثر کند.", steps: ["🗑 یک مورد را بزن.", "دوباره سؤال مرتبط بپرس."], expect: "مورد حذف و دیگر تزریق نشود." },
+    { id: "C4", title: "جداسازی کاربران", desc: "حافظهٔ هر کاربر جدا.", steps: ["با دو کاربر مختلف دو حافظه بساز.", "هر کدام /memory بزن."], expect: "هیچ حافظه‌ای بین کاربران دیده نشود." }
+  ]},
+  { id: "d", title: "D) اسناد", items: [
+    { id: "D1", title: "آپلود TXT/PDF/DOCX", desc: "استخراج و ذخیره.", steps: ["هر سه فرمت را بفرست.", "پیام موفقیت را ببین."], expect: "ذخیره و قابل جستجو." },
+    { id: "D2", title: "پرسش از سند", desc: "پاسخ با ارجاع.", steps: ["بپرس: «در سند چه آمده؟»"], expect: "پاسخ با شمارهٔ صفحه/بخش." },
+    { id: "D3", title: "/docs و /forgetdoc", desc: "مدیریت اسناد.", steps: ["/docs را بزن.", "/forgetdoc و حذف یک سند."], expect: "لیست و حذف درست." },
+    { id: "D4", title: "جداسازی اسناد", desc: "سند کاربر دیگر قابل جستجو نباشد.", steps: ["با کاربر دوم از سند کاربر اول بپرس."], expect: "پاسخ «سندی پیدا نشد» یا رد دسترسی." }
+  ]},
+  { id: "e", title: "E) یادآور و Briefing", items: [
+    { id: "E1", title: "ساخت یادآور", desc: "زمان طبیعی فارسی.", steps: ["بنویس: «فردا ساعت ۹ یادم بنداز گزارش بفرستم».", "/reminders را بزن."], expect: "یادآور با زمان درست ثبت شود." },
+    { id: "E2", title: "اجرای یادآور", desc: "ارسال در موعد.", steps: ["یک یادآور ۲ دقیقه‌ای بساز."], expect: "پیام در زمان موعد." },
+    { id: "E3", title: "حذف یادآور", desc: "دکمهٔ 🗑.", steps: ["از /reminders حذف کن."], expect: "حذف و عدم ارسال." },
+    { id: "E4", title: "Briefing", desc: "کارها + اخبار.", steps: ["/briefing now را بزن."], expect: "یادآورهای امروز + اخبار با منبع." }
+  ]},
+  { id: "f", title: "F) صوت (Cilla)", items: [
+    { id: "F1", title: "ویس به متن", desc: "رونویسی نمایش داده شود.", steps: ["یک ویس کوتاه بفرست."], expect: "«متن پیام شما» + پاسخ." },
+    { id: "F2", title: "ویس به پاسخ متنی", desc: "ادامهٔ گفتگو.", steps: ["بعد از رونویسی، جواب را ببین."], expect: "پاسخ مرتبط با متن ویس." },
+    { id: "F3", title: "متن به ویس", desc: "/tts و استودیو.", steps: ["/tts یک جملهٔ فارسی بفرست.", "از استودیوی صدا هم تست کن."], expect: "voice note قابل پخش." },
+    { id: "F4", title: "Mini/Lite و گوینده", desc: "تنظیمات واقعی.", steps: ["مدل و صدا را عوض کن.", "بازتولید بگیر."], expect: "تغییر صدا/مدل در خروجی." },
+    { id: "F5", title: "Cilla خاموش", desc: "مسیر متنی نباید قطع شود.", steps: ["سرویس Cilla را موقتاً ببند.", "ویس و /tts بفرست."], expect: "پیام فارسی «سرویس صوتی در دسترس نیست» و ادامهٔ چت متنی." },
+    { id: "F6", title: "ویس خالی/کوتاه", desc: "خطای تمیز.", steps: ["ویس بی‌صدا یا خیلی کوتاه بفرست."], expect: "پیام «متن قابل تشخیص نبود»." },
+    { id: "F7", title: "بازتولید صدا", desc: "دکمهٔ 🔁.", steps: ["روی voice note دکمهٔ بازتولید را بزن."], expect: "همان متن با تنظیمات فعلی دوباره ساخته شود." }
+  ]},
+  { id: "g", title: "G) استودیوی تصویر", items: [
+    { id: "G1", title: "باز کردن استودیو", desc: "/studio و دکمهٔ 🎬.", steps: ["/studio را بزن."], expect: "کارت تنظیمات + دکمه‌ها." },
+    { id: "G2", title: "چرخش تنظیمات", desc: "ژانر/نور/نسبت/تعداد.", steps: ["هر دکمه را چند بار بزن.", "پیام باید ویرایش شود."], expect: "مقادیر در همان کارت عوض شوند." },
+    { id: "G3", title: "تقویت پرامپت", desc: "پرامپت کوتاه حرفه‌ای شود.", steps: ["«گربه» را بفرست.", "کپشن خروجی را ببین."], expect: "پرامپت شامل سوژه، ترکیب، نور، لنز، رنگ." },
+    { id: "G4", title: "تعداد نمونه ۱ تا ۴", desc: "n واقعی.", steps: ["n=2 را انتخاب کن.", "دوباره بساز."], expect: "دقیقاً دو عکس ارسال شود." },
+    { id: "G5", title: "ویرایش عکس", desc: "image-to-image.", steps: ["«🖼 ویرایش عکس من» را بزن.", "عکس + caption بفرست."], expect: "نتیجهٔ ویرایش‌شده با تنظیمات استودیو." },
+    { id: "G6", title: "بازگشت و دوباره", desc: "دکمه‌ها dead-end نباشند.", steps: ["◀ و 🔁 را تست کن."], expect: "بازگشت به استودیو و درخواست دوباره." },
+    { id: "G7", title: "خطای API تصویر", desc: "پیام فارسی.", steps: ["با کلید نامعتبر یا قطع شبکه تولید کن."], expect: "کارت خطای تمیز، بدون stack trace." }
+  ]},
+  { id: "h", title: "H) Inline (اصلاح‌شده)", items: [
+    { id: "H1", title: "کوئری inline", desc: "پاسخ فوری + کارت.", steps: ["در هر چت بنویس: @FjAgentbot سلام", "کارت «در حال آماده‌سازی» را ببین."], expect: "کارت pending با دکمهٔ نمایش جواب." },
+    { id: "H2", title: "انتخاب کارت", desc: "ارسال پیام و تکمیل خودکار.", steps: ["کارت pending را انتخاب کن.", "چند ثانیه صبر کن."], expect: "پیام کامل می‌شود." },
+    { id: "H3", title: "دکمهٔ نمایش جواب", desc: "باگ قبلی رفع شد.", steps: ["قبل از آماده شدن دکمه را بزن.", "بعد از آماده شدن دوباره بزن."], expect: "اول هشدار، بعد جواب در همان پیام." },
+    { id: "H4", title: "ارسال سند از inline", desc: "مسیر آپلود.", steps: ["کارت «📤 ارسال سند» را انتخاب کن.", "دکمه را بزن."], expect: "راهنمای ارسال سند." },
+    { id: "H5", title: "پاسخ بلند", desc: "برش ۳۵۰۰.", steps: ["سؤال طولانی بپرس."], expect: "متن کوتاه‌شده با …" },
+    { id: "H6", title: "محدودیت نرخ", desc: "ضد اسپم.", steps: ["سریع بیش از حد مجاز کوئری بزن."], expect: "پیام «کمی آرام‌تر»." },
+    { id: "H7", title: "خطای کوئری قدیمی", desc: "نباید error handler را بزند.", steps: ["کوئری را باز بگذار و دیر جواب بده.", "لاگ را ببین."], expect: "فقط warning، بدون پیام خطای عمومی." }
+  ]},
+  { id: "i", title: "I) اکشن‌های MCP", items: [
+    { id: "I1", title: "ارسال در چت جاری", desc: "بدون تأیید.", steps: ["از ربات بخواه در همین چت پیام بفرستد."], expect: "ارسال فوری + audit." },
+    { id: "I2", title: "ارسال به چت دیگر", desc: "تأیید مالک.", steps: ["ارسال به یک چت دیگر را بخواه.", "کارت تأیید را ببین."], expect: "متن پیام داخل کارت + دکمهٔ تأیید/رد." },
+    { id: "I3", title: "React در چت جاری", desc: "بعد از رفع باگ.", steps: ["ری‌اکشن روی یک پیام بخواه."], expect: "ری‌اکشن ثبت شود." },
+    { id: "I4", title: "React در چت دیگر", desc: "تأیید مالک.", steps: ["ری‌اکشن روی پیام چت دیگر بخواه."], expect: "بدون تأیید اجرا نشود." },
+    { id: "I5", title: "ایموجی نامعتبر", desc: "اعتبارسنجی.", steps: ["ری‌اکشن با یک متن نامعتبر بخواه."], expect: "پیام «ایموجی مجاز نیست»." },
+    { id: "I6", title: "Poll نامعتبر", desc: "۲ تا ۱۰ گزینه.", steps: ["نظرسنجی با ۱ گزینه بخواه."], expect: "خطای فارسی، بدون ارسال." },
+    { id: "I7", title: "Poll معتبر", desc: "ارسال/تأیید.", steps: ["نظرسنجی با ۲ گزینه در چت جاری بخواه."], expect: "نظرسنجی ارسال شود." },
+    { id: "I8", title: "Pin و تأیید", desc: "اکشن حساس.", steps: ["پین یک پیام را بخواه.", "تأیید کن."], expect: "پین بعد از تأیید." },
+    { id: "I9", title: "رد تأیید", desc: "نتیجهٔ رد.", steps: ["درخواست حساس بفرست.", "❌ رد را بزن."], expect: "«اکشن توسط مالک رد شد»." },
+    { id: "I10", title: "انقضای تأیید", desc: "۱۲۰ ثانیه.", steps: ["درخواست حساس بفرست و ۲ دقیقه صبر کن."], expect: "«زمان تأیید تمام شد»." },
+    { id: "I11", title: "خواندن چت دیگر", desc: "حریم خصوصی.", steps: ["با کاربر عادی تاریخچهٔ چت دیگر را بخواه."], expect: "«دسترسی مجاز نیست»." },
+    { id: "I12", title: "خواندن توسط مالک", desc: "دسترسی ادمین.", steps: ["با مالک تاریخچهٔ چت دیگر را بخواه."], expect: "نتیجه برگردد." },
+    { id: "I13", title: "Audit", desc: "ثبت درست تأییدکننده.", steps: ["/audit را بزن."], expect: "approved_by واقعی + نتیجهٔ done/denied/expired." }
+  ]},
+  { id: "j", title: "J) Telegram-MCP شخصی", items: [
+    { id: "J1", title: "لیست چت‌ها (مالک)", desc: "personal_get_chats.", steps: ["با مالک بپرس: «چت‌های من را لیست کن»."], expect: "لیست چت‌های اکانت شخصی." },
+    { id: "J2", title: "ارسال پیام شخصی", desc: "personal_send_message.", steps: ["در یک چت امن ارسال را تست کن."], expect: "پیام از اکانت شخصی ارسال شود." },
+    { id: "J3", title: "مسدود بودن غیرمالک", desc: "ToolAccessMiddleware.", steps: ["با کاربر عادی همان درخواست را بفرست."], expect: "«فقط برای مالک»." },
+    { id: "J4", title: "عدم وجود ابزار خطرناک", desc: "لیست ابزارها.", steps: ["لیست ابزارهای personal_ را ببین."], expect: "فقط ۱۲ ابزار امن." },
+    { id: "J5", title: "پایداری session", desc: "بعد از ری‌استارت.", steps: ["ربات را ری‌استارت کن.", "دوباره J1 را تست کن."], expect: "بدون لاگین مجدد کار کند." }
+  ]},
+  { id: "k", title: "K) گروه", items: [
+    { id: "K1", title: "بدون منشن", desc: "پاسخ ندهد.", steps: ["در گروه پیام عادی بفرست."], expect: "ربات ساکت بماند." },
+    { id: "K2", title: "منشن/ریپلای", desc: "پاسخ دهد.", steps: ["ربات را منشن کن یا روی پیامش ریپلای بزن."], expect: "پاسخ در گروه." },
+    { id: "K3", title: "نظرسنجی/پین گروه", desc: "تأیید مالک.", steps: ["در گروه نظرسنجی بخواه."], expect: "تأیید مالک قبل از اجرا." },
+    { id: "K4", title: "ژورنال گروه", desc: "ثبت پیام‌ها.", steps: ["چند پیام بفرست.", "بعداً تاریخچه بخواه."], expect: "پیام‌ها در ژورنال." }
+  ]},
+  { id: "l", title: "L) Mini App", items: [
+    { id: "L1", title: "باز شدن از تلگرام", desc: "initData معتبر.", steps: ["دکمهٔ 🎛 پنل را بزن."], expect: "باز شدن روی دامنه با تم تلگرام." },
+    { id: "L2", title: "صفحات اصلی", desc: "خانه/حافظه/تنظیمات/تاریخچه/داشبورد.", steps: ["همهٔ تب‌ها را باز کن."], expect: "بدون خطای JS و با RTL." },
+    { id: "L3", title: "مدیریت حافظه", desc: "افزودن/حذف.", steps: ["یک حافظه اضافه و حذف کن."], expect: "همگام با ربات." },
+    { id: "L4", title: "TTS در Mini App", desc: "تولید صدا.", steps: ["متن بفرست و پخش کن."], expect: "فایل صوتی قابل پخش." },
+    { id: "L5", title: "تم و RTL", desc: "ظاهر.", steps: ["تم روشن/تاریک را عوض کن."], expect: "رنگ‌ها و جهت درست." },
+    { id: "L6", title: "initData جعلی/منقضی", desc: "امنیت.", steps: ["درخواست بدون هدر یا با هدر قدیمی بفرست."], expect: "401/403." }
+  ]},
+  { id: "m", title: "M) پایداری، امنیت و عملیات", items: [
+    { id: "M1", title: "ری‌استارت ربات", desc: "بازیابی وضعیت.", steps: ["ربات را ری‌استارت کن.", "یادآور/حافظه/ژورنال را چک کن."], expect: "همه سالم." },
+    { id: "M2", title: "قطع Cilla", desc: "مسیر متنی.", steps: ["Cilla را ببند.", "چت متنی و صوت را تست کن."], expect: "متن سالم، صوت پیام فارسی." },
+    { id: "M3", title: "قطع اینترنت", desc: "خطای تمیز.", steps: ["شبکه را قطع کن.", "پیام بفرست."], expect: "پیام فارسی بدون stack trace." },
+    { id: "M4", title: "429 تلگرام", desc: "retry.", steps: ["با ارسال سریع محدودیت بساز."], expect: "retry خودکار و ادامه." },
+    { id: "M5", title: "Watchdog", desc: "برگشت پروسه‌ها.", steps: ["پروسهٔ ربات را ببند.", "۶۰ ثانیه صبر کن."], expect: "watchdog دوباره بالا بیاورد." },
+    { id: "M6", title: "لاگ بدون راز", desc: "امنیت.", steps: ["لاگ‌ها را برای token/session بگرد."], expect: "هیچ مقدار حساسی نباشد." },
+    { id: "M7", title: "بکاپ", desc: "دیتابیس‌ها.", steps: ["از agenttg.db و actions.db بکاپ بگیر.", "بازیابی را تست کن."], expect: "بکاپ سالم." }
+  ]}
+];
+
+const state = JSON.parse(localStorage.getItem(KEY) || "{}");
+const listEl = document.getElementById("list");
+const emptyEl = document.getElementById("empty");
+const barEl = document.getElementById("bar");
+const pctEl = document.getElementById("pct");
+const saveinfoEl = document.getElementById("saveinfo");
+let filter = "all";
+let query = "";
+
+function save() {
+  localStorage.setItem(KEY, JSON.stringify(state));
+  const now = new Date();
+  saveinfoEl.textContent = "آخرین ذخیره: " + now.toLocaleTimeString("fa-IR");
+}
+
+function itemState(id) {
+  if (!state[id]) state[id] = { done: false, result: "", note: "" };
+  return state[id];
+}
+
+function esc(text) {
+  return String(text).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+
+function render() {
+  listEl.innerHTML = "";
+  let total = 0, done = 0, visible = 0;
+  for (const section of DATA) {
+    const sectionEl = document.createElement("section");
+    const h2 = document.createElement("h2");
+    let sTotal = 0, sDone = 0;
+    const sectionHead = document.createElement("span");
+    const sectionCount = document.createElement("small");
+
+    for (const item of section.items) {
+      const st = itemState(item.id);
+      total += 1;
+      if (st.done) done += 1;
+      sTotal += 1;
+      if (st.done) sDone += 1;
+
+      const hay = (item.title + " " + item.desc + " " + item.steps.join(" ") + " " + item.expect).toLowerCase();
+      const matchesQuery = !query || hay.includes(query);
+      const matchesFilter =
+        filter === "all" ||
+        (filter === "todo" && !st.done) ||
+        (filter === "done" && st.done) ||
+        (filter === "fail" && st.result === "fail") ||
+        (filter === "blocked" && st.result === "blocked");
+
+      if (!matchesQuery || !matchesFilter) continue;
+      visible += 1;
+
+      const card = document.createElement("div");
+      card.className = "item" + (st.done ? " done" : "") + (st.result === "fail" ? " fail" : "") + (st.result === "blocked" ? " blocked" : "");
+
+      const head = document.createElement("div");
+      head.className = "head";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = st.done;
+      cb.setAttribute("aria-label", item.title);
+      cb.addEventListener("change", () => {
+        st.done = cb.checked;
+        card.classList.toggle("done", st.done);
+        save();
+        updateProgress();
+        if (filter !== "all") render();
+      });
+      const label = document.createElement("label");
+      label.innerHTML = '<span class="id">' + esc(item.id) + '</span>' + esc(item.title);
+      label.addEventListener("click", (e) => { e.preventDefault(); cb.click(); });
+      head.appendChild(cb);
+      head.appendChild(label);
+
+      const pill = document.createElement("span");
+      pill.className = "pill " + (st.done ? "done" : st.result);
+      pill.textContent = st.done ? "انجام شد" : st.result === "fail" ? "رد شد" : st.result === "blocked" ? "مسدود" : "در انتظار";
+      head.appendChild(pill);
+
+      const details = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = "توضیح و نحوهٔ تست";
+      const body = document.createElement("div");
+      body.className = "body";
+      let stepsHtml = "<ol>" + item.steps.map(s => "<li>" + esc(s) + "</li>").join("") + "</ol>";
+      body.innerHTML =
+        "<div>" + esc(item.desc) + "</div>" +
+        "<b>مراحل تست</b>" + stepsHtml +
+        '<div class="expect"><b>نتیجهٔ مورد انتظار:</b> ' + esc(item.expect) + "</div>" +
+        '<div class="note">' +
+          '<select data-role="result">' +
+            '<option value="">بدون وضعیت</option>' +
+            '<option value="pass">قبول</option>' +
+            '<option value="fail">رد</option>' +
+            '<option value="blocked">مسدود</option>' +
+          '</select>' +
+          '<input type="text" data-role="note" placeholder="یادداشت تست…" value="' + esc(st.note) + '">' +
+        '</div>';
+      details.appendChild(summary);
+      details.appendChild(body);
+      card.appendChild(head);
+      card.appendChild(details);
+      sectionEl.appendChild(card);
+
+      body.querySelector('select[data-role="result"]').value = st.result || "";
+      body.querySelector('select[data-role="result"]').addEventListener("change", (e) => {
+        st.result = e.target.value;
+        if (st.result === "pass") st.done = true;
+        save();
+        render();
+      });
+      body.querySelector('input[data-role="note"]').addEventListener("input", (e) => {
+        st.note = e.target.value;
+        save();
+      });
+    }
+
+    if (sectionEl.children.length) {
+      sectionHead.textContent = section.title;
+      sectionCount.textContent = sDone + " از " + sTotal;
+      h2.appendChild(sectionHead);
+      h2.appendChild(sectionCount);
+      sectionEl.insertBefore(h2, sectionEl.firstChild);
+      listEl.appendChild(sectionEl);
+    }
+  }
+  emptyEl.hidden = visible !== 0;
+  updateProgress(total, done);
+}
+
+function updateProgress(total, done) {
+  if (total === undefined) {
+    total = 0; done = 0;
+    for (const s of DATA) for (const i of s.items) { total++; if (itemState(i.id).done) done++; }
+  }
+  const pct = total ? Math.round((done / total) * 100) : 0;
+  barEl.style.width = pct + "%";
+  pctEl.textContent = done + " از " + total + " (" + pct + "٪)";
+}
+
+document.getElementById("search").addEventListener("input", (e) => {
+  query = e.target.value.trim().toLowerCase();
+  render();
+});
+
+document.getElementById("chips").addEventListener("click", (e) => {
+  const chip = e.target.closest(".chip");
+  if (!chip) return;
+  filter = chip.dataset.filter;
+  document.querySelectorAll(".chip").forEach(c => c.classList.toggle("on", c === chip));
+  render();
+});
+
+document.getElementById("reset").addEventListener("click", () => {
+  if (!confirm("همهٔ تیک‌ها و یادداشت‌ها پاک شوند؟")) return;
+  for (const key of Object.keys(state)) delete state[key];
+  save();
+  render();
+});
+
+document.getElementById("export").addEventListener("click", () => {
+  const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "agenttg-qa-progress.json";
+  a.click();
+  URL.revokeObjectURL(a.href);
+});
+
+document.getElementById("importBtn").addEventListener("click", () => {
+  document.getElementById("importFile").click();
+});
+document.getElementById("importFile").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    for (const key of Object.keys(state)) delete state[key];
+    Object.assign(state, data);
+    save();
+    render();
+  } catch (err) {
+    alert("فایل JSON معتبر نیست.");
+  }
+  e.target.value = "";
+});
+
+document.getElementById("print").addEventListener("click", () => window.print());
+
+render();
+saveinfoEl.textContent = localStorage.getItem(KEY) ? "وضعیت قبلی بازیابی شد." : "هنوز چیزی ذخیره نشده.";
+</script>
+</body>
+</html>

@@ -7,9 +7,10 @@ def test_watchdog_has_self_healing_steps():
     assert "agenttg.main" in text
     assert "server.py" in text
     assert "cloudflared" in text
-    assert "trycloudflare.com" in text
+    assert "trycloudflare" in text
     assert "update_miniapp_url.py" in text
-    assert "Invoke-RestMethod" in text or "Invoke-WebRequest" in text
+    assert "Test-Port" in text
+    assert "WindowStyle Hidden" in text
 
 
 def test_launcher_runs_watchdog():

@@ -13,10 +13,15 @@ CREATE TABLE IF NOT EXISTS messages (
     user_name TEXT NOT NULL,
     text TEXT NOT NULL,
     ts REAL NOT NULL,
+    user_id INTEGER DEFAULT 0,
+    kind TEXT DEFAULT 'text',
+    meta TEXT DEFAULT '',
     PRIMARY KEY (chat_id, message_id)
 );
 CREATE INDEX IF NOT EXISTS idx_messages_chat_ts ON messages (chat_id, ts);
 """
+
+_MEDIA_KINDS = ("photo", "video", "document", "voice", "audio", "animation", "sticker")
 
 
 class MessageJournal:
@@ -26,16 +31,80 @@ class MessageJournal:
     async def setup(self) -> None:
         Path(self._db).parent.mkdir(parents=True, exist_ok=True)
         async with aiosqlite.connect(self._db) as db:
+            await db.execute("PRAGMA journal_mode=WAL")
+            await db.execute("PRAGMA busy_timeout=10000")
             await db.executescript(_SCHEMA)
+            async with db.execute("PRAGMA table_info(messages)") as cur:
+                columns = {row[1] for row in await cur.fetchall()}
+            for column, default in (("user_id", "INTEGER DEFAULT 0"), ("kind", "TEXT DEFAULT 'text'"), ("meta", "TEXT DEFAULT ''")):
+                if column not in columns:
+                    try:
+                        await db.execute(f"ALTER TABLE messages ADD COLUMN {column} {default}")
+                    except Exception as exc:
+                        if "duplicate column" not in str(exc).lower():
+                            raise
             await db.commit()
 
-    async def record(self, chat_id: int, message_id: int, user_name: str, text: str, ts: float | None = None) -> None:
+    async def record(
+        self, chat_id: int, message_id: int, user_name: str, text: str,
+        ts: float | None = None, user_id: int = 0, kind: str = "text", meta: str = "",
+    ) -> None:
         async with aiosqlite.connect(self._db) as db:
             await db.execute(
-                "INSERT OR REPLACE INTO messages (chat_id, message_id, user_name, text, ts) VALUES (?,?,?,?,?)",
-                (chat_id, message_id, user_name, text, ts or time.time()),
+                "INSERT OR REPLACE INTO messages (chat_id, message_id, user_name, text, ts, user_id, kind, meta) "
+                "VALUES (?,?,?,?,?,?,?,?)",
+                (chat_id, message_id, user_name, text, ts or time.time(), user_id, kind or "text", meta or ""),
             )
             await db.commit()
+
+    async def get_message(self, chat_id: int, message_id: int) -> dict | None:
+        async with aiosqlite.connect(self._db) as db:
+            async with db.execute(
+                "SELECT message_id, user_name, text, ts, user_id, kind, meta FROM messages "
+                "WHERE chat_id=? AND message_id=?",
+                (chat_id, message_id),
+            ) as cur:
+                row = await cur.fetchone()
+        if not row:
+            return None
+        return {
+            "message_id": row[0], "user_name": row[1], "text": row[2],
+            "ts": row[3], "user_id": row[4], "kind": row[5], "meta": row[6],
+        }
+
+    async def recent_media(self, chat_id: int, limit: int = 10, hours: int = 168) -> list[dict]:
+        since = time.time() - hours * 3600
+        placeholders = ",".join("?" for _ in _MEDIA_KINDS)
+        async with aiosqlite.connect(self._db) as db:
+            async with db.execute(
+                f"SELECT message_id, user_name, kind, meta, ts, text FROM messages "
+                f"WHERE chat_id=? AND ts>=? AND kind IN ({placeholders}) ORDER BY ts DESC LIMIT ?",
+                (chat_id, since, *_MEDIA_KINDS, limit),
+            ) as cur:
+                rows = await cur.fetchall()
+        return [
+            {"message_id": r[0], "user_name": r[1], "kind": r[2], "meta": r[3], "ts": r[4], "caption": r[5]}
+            for r in rows
+        ]
+
+    async def search_users(self, chat_id: int, query: str, limit: int = 10) -> list[dict]:
+        pattern = f"%{query.strip()}%"
+        async with aiosqlite.connect(self._db) as db:
+            async with db.execute(
+                "SELECT user_id, user_name, COUNT(*) AS n FROM messages "
+                "WHERE chat_id=? AND user_id!=0 AND user_name LIKE ? "
+                "GROUP BY user_id, user_name ORDER BY n DESC LIMIT ?",
+                (chat_id, pattern, limit),
+            ) as cur:
+                rows = await cur.fetchall()
+        return [{"user_id": r[0], "name": r[1], "messages": r[2]} for r in rows]
+
+    async def prune(self, days: int = 30) -> int:
+        cutoff = time.time() - days * 86400
+        async with aiosqlite.connect(self._db) as db:
+            cur = await db.execute("DELETE FROM messages WHERE ts < ?", (cutoff,))
+            await db.commit()
+            return cur.rowcount
 
     async def search(self, chat_id: int, query: str = "", hours: int = 24, limit: int = 20) -> list[dict]:
         since = time.time() - hours * 3600

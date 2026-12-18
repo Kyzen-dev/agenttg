@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 from uuid import uuid4
 
+from langchain_core.messages import HumanMessage
 from telegram import InlineKeyboardMarkup
 
 from agenttg.agent import Deps, build_graph, thread_id_for
@@ -16,6 +17,7 @@ from agenttg.telegram.keyboards import (
     start_keyboard,
     stop_keyboard,
 )
+from agenttg.usage import UsageCallback
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +33,8 @@ HELP_TEXT = (
     "🧠 حافظه: «یادت باشه قهوه دوست دارم» — مشاهده و حذف با /memory\n"
     "🎙 صدا: /voice off|auto|on — در auto ویس بفرستی، صوتی جواب می‌گیری.\n"
     "🆕 گفتگوی تازه: /new\n"
+    "📋 خلاصهٔ گروه: /summary 24h (یا 7d / 6)\n"
+    "⏹ توقف پاسخ در حال تولید: /stop\n"
     "👥 گروه: منشن یا ریپلای کن؛ برای پین/حذف، ربات باید ادمین باشد.\n"
     "🎛 پنل وب: از دکمهٔ کنار فیلد پیام یا دکمهٔ پنل در صفحهٔ شروع."
 )
@@ -59,7 +63,17 @@ def voice_mode_of(deps: Deps, user_id: int) -> str:
     return deps.user_state.get(user_id, {}).get("voice_mode", deps.settings.voice.mode)
 
 
-async def on_text(deps: Deps, chat_id: int, user_id: int, text: str, bot, stream_text: bool = True) -> str | None:
+async def on_text(
+    deps: Deps, chat_id: int, user_id: int, text: str, bot, stream_text: bool = True,
+    content=None,
+) -> str | None:
+    stored: dict = {}
+    if deps.settings_store is not None:
+        stored = await deps.settings_store.get(user_id)
+        if stored:
+            state = deps.user_state.setdefault(user_id, {})
+            for key, value in stored.items():
+                state.setdefault(key, value)
     lock = deps.lock_for(chat_id)
     if lock.locked():
         await bot.send_message(chat_id, "⏳ پاسخ پیام قبلی در حال آماده شدن است. لطفاً چند لحظه صبر کن.")
@@ -72,16 +86,42 @@ async def on_text(deps: Deps, chat_id: int, user_id: int, text: str, bot, stream
     async with lock:
         state = deps.user_state.setdefault(chat_id, {})
         state["stop"] = False
-        streamer = ResponseStreamer(bot, chat_id)
+        streamer = ResponseStreamer(
+            bot, chat_id,
+            use_draft=bool(
+                stream_text
+                and getattr(deps.settings.bot, "stream_draft", False)
+                and chat_id > 0
+            ),
+        )
         if stream_text:
             await streamer.start(reply_markup=stop_keyboard())
         config = {"configurable": {"thread_id": current_thread(deps, chat_id)}}
-        context = {"user_id": user_id, "chat_id": chat_id, "reminder_store": deps.reminders, "doc_store": deps.docs}
+        if deps.usage_store is not None:
+            config["callbacks"] = [
+                UsageCallback(
+                    deps.usage_store, user_id,
+                    getattr(deps.settings.models, "pricing", None) or None,
+                )
+            ]
+        context = {
+            "user_id": user_id, "chat_id": chat_id, "reminder_store": deps.reminders,
+            "doc_store": deps.docs, "bot": bot, "credits": deps.credits,
+            "language": stored.get("language") or "fa",
+            "persona_name": stored.get("persona_name") or deps.settings.persona.name,
+            "persona_tone": stored.get("persona_tone") or deps.settings.persona.tone,
+        }
+        payload = (
+            {"messages": [HumanMessage(content=content)]}
+            if content is not None
+            else {"messages": [("user", text)]}
+        )
+        active_graph = deps.vision_graph if (content is not None and deps.vision_graph is not None) else deps.graph
         final_text = ""
         in_tool_phase = False
         try:
-            async for token, meta in deps.graph.astream(
-                {"messages": [("user", text)]}, config=config, context=context, stream_mode="messages"
+            async for token, meta in active_graph.astream(
+                payload, config=config, context=context, stream_mode="messages"
             ):
                 if state.get("stop"):
                     await streamer.cancel()
@@ -105,7 +145,7 @@ async def on_text(deps: Deps, chat_id: int, user_id: int, text: str, bot, stream
                     if stream_text:
                         await streamer.update(final_text)
             if not final_text:
-                graph_state = await deps.graph.aget_state(config)
+                graph_state = await active_graph.aget_state(config)
                 final_text = graph_state.values["messages"][-1].content
             if stream_text:
                 await streamer.finish(final_text)
@@ -153,6 +193,8 @@ async def on_settings_toggle(deps: Deps, mode: str, user_id: int) -> bool:
     if mode not in ("off", "on", "auto"):
         return False
     deps.user_state.setdefault(user_id, {})["voice_mode"] = mode
+    if deps.settings_store is not None:
+        await deps.settings_store.set(user_id, voice_mode=mode)
     return True
 
 
@@ -160,12 +202,27 @@ async def on_model_set(deps: Deps, model_spec: str, user_id: int) -> str:
     if not is_admin(deps.settings, user_id):
         return "⛔ فقط مالک می‌تواند مدل را عوض کند."
     try:
-        async with deps.lock_for(user_id):
+        async with deps.model_lock:
+            previous_main = deps.settings.models.main
             deps.settings.models.main = model_spec
-            deps.graph = await build_graph(deps.settings, deps.checkpointer, deps.store)
+            try:
+                deps.graph = await build_graph(deps.settings, deps.checkpointer, deps.store)
+                vision_spec = deps.settings.models.vision_model
+                if vision_spec and vision_spec != model_spec:
+                    from agenttg.models_registry import build_model_for_spec
+
+                    deps.vision_graph = await build_graph(
+                        deps.settings, deps.checkpointer, deps.store,
+                        model=build_model_for_spec(deps.settings, vision_spec),
+                    )
+                else:
+                    deps.vision_graph = None
+            except ConfigError:
+                deps.settings.models.main = previous_main
+                raise
     except ConfigError:
         return "فرمت مدل نامعتبر است. نمونهٔ درست: openai:gpt-4o-mini یا openai-compatible:author/model"
-    return f"🤖 مدل به «{model_spec}» تغییر کرد."
+    return f"🤖 مدل به «{model_spec}» تغییر کرد (تا ری‌استارت بعدی)."
 
 
 def settings_text() -> str:

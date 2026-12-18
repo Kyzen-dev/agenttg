@@ -1,0 +1,7 @@
+# preset-gdrive - جستجو و خواندن فایل‌های Google Drive از طریق سرور MCP (جامعه‌ای)
+# نکته: فقط با حساب/اعتبارنامهٔ اختصاصی مشتری فعال شود و دسترسی read-only بدهید.
+gdrive:
+  command: npx
+  args: ["-y", "@modelcontextprotocol/server-gdrive"]
+  env:
+    GDRIVE_CREDENTIALS_PATH: ${GDRIVE_CREDENTIALS_PATH}

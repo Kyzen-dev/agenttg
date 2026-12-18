@@ -5,15 +5,27 @@ bot:
   admin_ids: [111111111]          # آیدی عددی تلگرام مالک(ها)
   allowed_user_ids: [111111111]   # لیست سفید کاربران مجاز (وقتی public=false)
   polling: true
+  stream_draft: true                 # پیش‌نمایش زندهٔ پاسخ با sendMessageDraft در چت خصوصی
 
 models:
-  main: google_genai:gemini-2.5-flash   # مدل اصلی پاسخ‌دهی
-  utility: google_genai:gemini-2.5-flash # مدل ارزان: خلاصه‌سازی/حافظه
+  main: 1xai:gpt-4o-mini             # اقتصادی و پایدار (پاسخ فارسی، ابزارها و Vision)
+  utility: 1xai:qwen3.7-flash        # ارزان‌ترین گزینهٔ مناسب برای خلاصه‌سازی/حافظه
   fallbacks:
-    - openai:gpt-4o-mini
-    - anthropic:claude-haiku-4-5
-  base_url: null                     # فقط برای openai-compatible:<model>
-  api_key_env_map: {}                # مثال: {"openai-compatible": "LOCAL_LLM_KEY"}
+    - 1xai:qwen3.7-flash
+    - 1xai:gpt-6-luna
+  onexai_base_url: https://1xai.ir/v1
+  base_url: null                     # فقط برای openai-compatible:<model> یا image_base_url
+  image_model: gpt-image-2.6-flare   # مدل تصویر 1xai (حداقل ابعاد 1024x1024)
+  image_edit_style: edits            # edits = /images/edits استاندارد OpenAI
+  vision_model: null                 # اختیاری: مدل vision برای تحلیل عکس (مثلاً 1xai:gpt-4o-mini)
+  api_key_env_map:
+    "1xai": ONEXAI_API_KEY           # یا هر provider اولویت‌دار دیگر
+  pricing_currency: IRT              # تومان؛ برای دلار USD بگذارید
+  pricing:                           # تومان به ازای هر ۱ میلیون توکن [ورودی، خروجی]
+    gpt-4o-mini: [50698, 202791]
+    qwen3.7-flash: [10140, 43938]
+    gpt-6-luna: [33799, 168993]
+    gpt-4.1-mini: [135194, 540776]
 
 persona:
   name: دستیار
@@ -32,6 +44,12 @@ voice:
 tools:
   tavily_api_key: ${TAVILY_API_KEY}
   image_enabled: false
+
+webapp:
+  enabled: false                     # برای فعال‌سازی HTTPS عمومی لازم است
+  host: 127.0.0.1
+  port: 8766
+  public_url: http://127.0.0.1:8766  # در تولید: https://your-domain
 
 mcp_servers: {}                      # فاز C فعال است؛ نمونه‌ها در presets/
 # مثال فعال‌سازی telegram-actions:

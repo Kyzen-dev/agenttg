@@ -53,6 +53,8 @@ class ReminderStore:
     async def setup(self) -> None:
         Path(self._db).parent.mkdir(parents=True, exist_ok=True)
         async with aiosqlite.connect(self._db) as db:
+            await db.execute("PRAGMA journal_mode=WAL")
+            await db.execute("PRAGMA busy_timeout=10000")
             await db.executescript(_SCHEMA)
             await db.commit()
 
@@ -89,9 +91,10 @@ class ReminderStore:
                 await db.execute("UPDATE reminders SET enabled=0 WHERE id=?", (reminder.id,))
             else:
                 delta = 86400 if reminder.recurrence == "daily" else 604800
+                next_run = max(time.time(), reminder.next_run_at_utc) + delta
                 await db.execute(
                     "UPDATE reminders SET next_run_at_utc=? WHERE id=?",
-                    (reminder.next_run_at_utc + delta, reminder.id),
+                    (next_run, reminder.id),
                 )
             await db.commit()
 
@@ -103,6 +106,16 @@ class ReminderStore:
             )
             await db.commit()
             return cur.rowcount == 1
+
+    async def prune(self, days: int = 30) -> int:
+        cutoff = time.time() - days * 86400
+        async with aiosqlite.connect(self._db) as db:
+            cur = await db.execute(
+                "DELETE FROM reminders WHERE enabled=0 AND next_run_at_utc < ?",
+                (cutoff,),
+            )
+            await db.commit()
+            return cur.rowcount
 
 
 class ReminderScheduler:
@@ -129,5 +142,9 @@ class ReminderScheduler:
 async def reminder_scheduler_loop(store: ReminderStore, bot, interval: float = 30) -> None:
     scheduler = ReminderScheduler(store, bot)
     while True:
-        await scheduler.tick()
+        try:
+            await scheduler.tick()
+        except Exception as exc:
+            # One DB/network hiccup must not kill the scheduler forever.
+            logger.exception("reminder scheduler tick failed: %s", exc)
         await asyncio.sleep(interval)

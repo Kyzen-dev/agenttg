@@ -1,0 +1,101 @@
+"""Credits and Telegram Stars packages (commercial metering)."""
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+import aiosqlite
+
+# Stars -> credits. Keep prices in Stars (XTR) and credits generous enough for a trial.
+PACKAGES = {
+    "starter": {"stars": 50, "credits": 5, "title": "بستهٔ شروع", "desc": "۵ اعتبار برای تصویر/صدا"},
+    "plus": {"stars": 150, "credits": 20, "title": "بستهٔ حرفه‌ای", "desc": "۲۰ اعتبار"},
+    "pro": {"stars": 400, "credits": 60, "title": "بستهٔ حرفه‌ای پلاس", "desc": "۶۰ اعتبار"},
+}
+
+COSTS = {"image": 1, "tts": 1, "stt": 1}
+WELCOME_CREDITS = 3
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS balances (
+    user_id INTEGER PRIMARY KEY,
+    credits INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS ledger (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    delta INTEGER NOT NULL,
+    reason TEXT NOT NULL,
+    ts REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ledger_user ON ledger (user_id, id);
+"""
+
+
+class CreditStore:
+    def __init__(self, db_path: str | Path) -> None:
+        self._db = str(db_path)
+
+    async def setup(self) -> None:
+        Path(self._db).parent.mkdir(parents=True, exist_ok=True)
+        async with aiosqlite.connect(self._db) as db:
+            await db.execute("PRAGMA journal_mode=WAL")
+            await db.execute("PRAGMA busy_timeout=10000")
+            await db.executescript(_SCHEMA)
+            await db.commit()
+
+    async def balance(self, user_id: int) -> int:
+        async with aiosqlite.connect(self._db) as db:
+            async with db.execute("SELECT credits FROM balances WHERE user_id=?", (user_id,)) as cur:
+                row = await cur.fetchone()
+        return int(row[0]) if row else 0
+
+    async def add(self, user_id: int, amount: int, reason: str) -> int:
+        async with aiosqlite.connect(self._db) as db:
+            await db.execute(
+                "INSERT INTO balances (user_id, credits) VALUES (?,?) "
+                "ON CONFLICT(user_id) DO UPDATE SET credits = credits + excluded.credits",
+                (user_id, amount),
+            )
+            await db.execute(
+                "INSERT INTO ledger (user_id, delta, reason, ts) VALUES (?,?,?,?)",
+                (user_id, amount, reason, time.time()),
+            )
+            await db.commit()
+        return await self.balance(user_id)
+
+    async def spend(self, user_id: int, amount: int, reason: str) -> bool:
+        if amount <= 0:
+            return True
+        async with aiosqlite.connect(self._db) as db:
+            cur = await db.execute(
+                "UPDATE balances SET credits = credits - ? WHERE user_id=? AND credits >= ?",
+                (amount, user_id, amount),
+            )
+            if cur.rowcount != 1:
+                await db.rollback()
+                return False
+            await db.execute(
+                "INSERT INTO ledger (user_id, delta, reason, ts) VALUES (?,?,?,?)",
+                (user_id, -amount, reason, time.time()),
+            )
+            await db.commit()
+        return True
+
+    async def ensure_welcome(self, user_id: int) -> int:
+        """Give a one-time trial to new users (no ledger rows => never seen)."""
+        async with aiosqlite.connect(self._db) as db:
+            async with db.execute("SELECT COUNT(*) FROM ledger WHERE user_id=?", (user_id,)) as cur:
+                count = (await cur.fetchone())[0]
+        if count:
+            return await self.balance(user_id)
+        return await self.add(user_id, WELCOME_CREDITS, "welcome")
+
+    async def history(self, user_id: int, limit: int = 10) -> list[dict]:
+        async with aiosqlite.connect(self._db) as db:
+            async with db.execute(
+                "SELECT delta, reason, ts FROM ledger WHERE user_id=? ORDER BY id DESC LIMIT ?",
+                (user_id, limit),
+            ) as cur:
+                rows = await cur.fetchall()
+        return [{"delta": r[0], "reason": r[1], "ts": r[2]} for r in rows]

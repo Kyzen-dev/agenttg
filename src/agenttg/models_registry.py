@@ -22,6 +22,18 @@ def _build_one(spec: str, settings: Settings) -> BaseChatModel:
             max_retries=2,
             use_responses_api=False,
         )
+    if spec.startswith("1xai:"):
+        env_name = settings.models.api_key_env_map.get("1xai") or "ONEXAI_API_KEY"
+        api_key = os.environ.get(env_name)
+        if not api_key:
+            raise ConfigError(f"کلید 1xai تنظیم نشده است (متغیر {env_name})")
+        return ChatOpenAI(
+            model=spec.split(":", 1)[1],
+            base_url=settings.models.onexai_base_url,
+            api_key=api_key,
+            max_retries=2,
+            use_responses_api=False,
+        )
     if spec.startswith("openai-compatible:"):
         if not settings.models.base_url:
             raise ConfigError("برای openai-compatible مقدار models.base_url لازم است")
@@ -46,6 +58,10 @@ def build_main_model(settings: Settings) -> BaseChatModel:
     if fallbacks:
         return main.with_fallbacks(fallbacks, exceptions_to_handle=(Exception,))
     return main
+
+
+def build_model_for_spec(settings: Settings, spec: str) -> BaseChatModel:
+    return _build_one(spec, settings)
 
 
 def build_utility_model(settings: Settings) -> BaseChatModel:

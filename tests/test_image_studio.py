@@ -52,7 +52,7 @@ async def test_image_uses_enhanced_prompt_and_size(settings, monkeypatch):
     assert "sينم" not in captured["prompt"]  # فارسی保持
     assert "سینمایی" in captured["prompt"]
     assert "نور طلایی" in captured["prompt"]
-    assert captured["size"] == "1024x576"
+    assert captured["size"] == "1536x1024"
 
 
 async def test_pending_image_uses_studio_prefs(settings, monkeypatch):
@@ -77,4 +77,4 @@ async def test_pending_image_uses_studio_prefs(settings, monkeypatch):
     assert await on_pending_image(deps, 111, bot) is True
     assert "محصول" in captured["prompt"]
     assert "نئون" in captured["prompt"]
-    assert captured["size"] == "576x1024"
+    assert captured["size"] == "1024x1536"

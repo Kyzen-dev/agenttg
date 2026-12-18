@@ -31,6 +31,7 @@ voice:
   voice: parisa.wav
 tools:
   tavily_api_key: null
+  image_enabled: true
 """
 
 

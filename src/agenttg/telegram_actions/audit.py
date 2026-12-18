@@ -27,6 +27,8 @@ class AuditLog:
     async def setup(self) -> None:
         Path(self._db).parent.mkdir(parents=True, exist_ok=True)
         async with aiosqlite.connect(self._db) as db:
+            await db.execute("PRAGMA journal_mode=WAL")
+            await db.execute("PRAGMA busy_timeout=10000")
             await db.executescript(_SCHEMA)
             await db.commit()
 
@@ -49,3 +51,10 @@ class AuditLog:
             {"actor_id": r[0], "action": r[1], "target": r[2], "result": r[3], "approved_by": r[4], "params": r[5], "ts": r[6]}
             for r in rows
         ]
+
+    async def prune(self, days: int = 90) -> int:
+        cutoff = time.time() - days * 86400
+        async with aiosqlite.connect(self._db) as db:
+            cur = await db.execute("DELETE FROM audit WHERE ts < ?", (cutoff,))
+            await db.commit()
+            return cur.rowcount

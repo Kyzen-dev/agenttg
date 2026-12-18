@@ -74,9 +74,15 @@ async def test_read_tools(settings, tmp_path):
     await j.record(-100, 1, "علی", "سلام بچه‌ها")
 
     async with Client(mcp) as client:
-        result = await client.call_tool("search_chat_history", {"chat_id": -100})
+        result = await client.call_tool(
+            "search_chat_history",
+            {"chat_id": -100, "requester_id": 222, "requester_chat_id": -100},
+        )
         assert "سلام بچه‌ها" in result.data
-        info = await client.call_tool("get_chat_info", {"chat_id": -100})
+        info = await client.call_tool(
+            "get_chat_info",
+            {"chat_id": -100, "requester_id": 222, "requester_chat_id": -100},
+        )
         assert info.data["title"] == "گروه تست"
 
 
@@ -175,6 +181,46 @@ async def test_send_poll_executes_in_current_chat(settings, tmp_path):
     async with Client(mcp) as client:
         result = await client.call_tool(
             "send_poll",
-            {"chat_id": -100123, "question": "جلسه کی باشد؟", "options": ["شنبه", "یکشنبه"], "requester_id": 111},
+            {"chat_id": -100123, "question": "جلسه کی باشد؟", "options": ["شنبه", "یکشنبه"], "requester_id": 111, "requester_chat_id": -100123},
         )
         assert "📊" in result.data
+
+
+async def test_resolve_recipient_uses_alias(settings, tmp_path):
+    mcp, bot = await _server(settings, tmp_path)
+    from agenttg.telegram_actions.aliases import AliasStore
+    from agenttg.telegram_actions.server import actions_db_path
+
+    aliases = AliasStore(actions_db_path(settings))
+    await aliases.setup()
+    await aliases.set(222, "علی", 777, "علی رضایی")
+
+    async with Client(mcp) as client:
+        result = await client.call_tool(
+            "resolve_recipient",
+            {"query": "علی", "requester_id": 222, "requester_chat_id": -100},
+        )
+        assert result.data["chat_id"] == 777
+
+
+async def test_resolve_recipient_by_name_and_id(settings, tmp_path):
+    mcp, bot = await _server(settings, tmp_path)
+    from agenttg.telegram_actions.journal import MessageJournal
+    from agenttg.telegram_actions.server import actions_db_path
+
+    journal = MessageJournal(actions_db_path(settings))
+    await journal.setup()
+    await journal.record(-100, 1, "علی رضایی", "سلام", user_id=555)
+
+    async with Client(mcp) as client:
+        by_name = await client.call_tool(
+            "resolve_recipient",
+            {"query": "علی", "requester_id": 222, "requester_chat_id": -100},
+        )
+        assert by_name.data["candidates"][0]["user_id"] == 555
+
+        by_id = await client.call_tool(
+            "resolve_recipient",
+            {"query": "123", "requester_id": 222, "requester_chat_id": -100},
+        )
+        assert by_id.data["chat_id"] == 123

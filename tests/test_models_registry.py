@@ -90,3 +90,22 @@ def test_numes_prefix_uses_numes_url_and_key(tmp_path, monkeypatch):
     assert isinstance(main, ChatOpenAI)
     assert main.openai_api_base == "https://api.numes.ai/api/v1"
     assert main.model_name == "z-ai/glm-5.3-flash:free"
+
+
+def test_1xai_prefix_uses_url_and_key(tmp_path, monkeypatch):
+    monkeypatch.setenv("ONEXAI_API_KEY", "sk-1xai-test")
+    s = _settings(tmp_path, monkeypatch, main="1xai:gpt-6.3-astra")
+    s.models.onexai_base_url = "https://1xai.ir/v1"
+    model = build_main_model(s)
+    main = model.runnable
+    assert isinstance(main, ChatOpenAI)
+    assert main.openai_api_base == "https://1xai.ir/v1"
+    assert main.model_name == "gpt-6.3-astra"
+    assert main.openai_api_key.get_secret_value() == "sk-1xai-test"
+
+
+def test_1xai_requires_key(tmp_path, monkeypatch):
+    monkeypatch.delenv("ONEXAI_API_KEY", raising=False)
+    s = _settings(tmp_path, monkeypatch, main="1xai:gpt-6.3-astra")
+    with pytest.raises(ConfigError, match="1xai"):
+        build_main_model(s)

@@ -1,0 +1,10 @@
+{
+  "name": "agenttg-sandbox",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Node runtime for the Pyodide (WASM) Python sandbox tool",
+  "dependencies": {
+    "pyodide": "314.0.8"
+  }
+}

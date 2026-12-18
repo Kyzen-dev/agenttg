@@ -47,6 +47,7 @@ class BotSettings(BaseModel):
     allowed_user_ids: list[int] = Field(default_factory=list)
     public: bool = False
     polling: bool = True
+    stream_draft: bool = False
 
 
 class ModelsSettings(BaseModel):
@@ -55,9 +56,16 @@ class ModelsSettings(BaseModel):
     fallbacks: list[str] = Field(default_factory=list)
     base_url: str | None = None
     numes_base_url: str = "https://api.numes.ai/api/v1"
+    onexai_base_url: str = "https://1xai.ir/v1"
     inline_model: str = "deepseek/deepseek-v4.1-flash:free"
-    image_model: str = "gpt-image-2.5"
+    image_model: str = "gpt-image-2.6-flare"
+    image_base_url: str | None = None
+    image_api_key_env: str = "ONEXAI_API_KEY"
+    image_edit_style: Literal["edits", "references"] = "edits"
     api_key_env_map: dict[str, str] = Field(default_factory=dict)
+    pricing: dict[str, list[float]] = Field(default_factory=dict)
+    pricing_currency: str = "USD"
+    vision_model: str | None = None
 
 
 class PersonaSettings(BaseModel):
@@ -82,11 +90,17 @@ class ToolSettings(BaseModel):
     image_enabled: bool = False
 
 
-class WebappSettings(BaseModel):
+class TelegramActionsSettings(BaseModel):
+    rate_limit_per_minute: int = 30
     enabled: bool = True
+
+
+class WebappSettings(BaseModel):
+    enabled: bool = False
     host: str = "127.0.0.1"
     port: int = 8766
     public_url: str = "http://127.0.0.1:8766"
+    dev_tunnel: str | None = None
 
 
 class Settings(BaseModel):
@@ -97,6 +111,7 @@ class Settings(BaseModel):
     voice: VoiceSettings = VoiceSettings()
     tools: ToolSettings = ToolSettings()
     webapp: WebappSettings = WebappSettings()
+    telegram_actions: TelegramActionsSettings = TelegramActionsSettings()
     mcp_servers: dict[str, Any] = Field(default_factory=dict)
 
 

@@ -33,6 +33,7 @@ class ProgressCard:
         self._dirty = True
         self._action_task: asyncio.Task | None = None
         self._ticker_task: asyncio.Task | None = None
+        self._closed = False
 
     @classmethod
     async def start(cls, deps: Deps, user_id: int, chat_id: int, bot, title: str, action: str) -> ProgressCard:
@@ -57,7 +58,7 @@ class ProgressCard:
         return InlineKeyboardMarkup([[InlineKeyboardButton("⛔ لغو", callback_data=f"job:cancel:{self.job_id}")]])
 
     async def _auto_tick(self) -> None:
-        while True:
+        while not self._closed:
             await asyncio.sleep(self.interval)
             await self.tick()
 
@@ -102,7 +103,14 @@ class ProgressCard:
     def cancelled(self) -> bool:
         return bool(self.deps.user_state.get(self.user_id, {}).get("jobs", {}).get(self.job_id, {}).get("cancelled"))
 
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
     async def finish(self, text: str, reply_markup=None) -> None:
+        if self._closed:
+            return
+        self._closed = True
         self._stop_action()
         if self._msg is None:
             return

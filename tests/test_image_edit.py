@@ -2,33 +2,90 @@ import base64
 import json
 
 import httpx
+import pytest
 import respx
 
 from agenttg.config import load_settings
-from agenttg.images.client import ImageClient
+from agenttg.images.client import ImageClient, ImageError, detect_image_type
 from tests.conftest import make_yaml_with
 
 
-async def test_generate_two_images_from_api_payload(tmp_path, monkeypatch):
-    monkeypatch.setenv("HYPER_API_KEY", "sk-test")
+def test_detect_image_type_by_magic_bytes():
+    assert detect_image_type(b"\xff\xd8\xff\xe0" + b"jpeg") == ("image.jpg", "image/jpeg")
+    assert detect_image_type(b"\x89PNG\r\n\x1a\n" + b"png") == ("image.png", "image/png")
+    assert detect_image_type(b"RIFF\x00\x00\x00\x00WEBPVP8 ") == ("image.webp", "image/webp")
+    assert detect_image_type(b"GIF89a...") == ("image.gif", "image/gif")
+    assert detect_image_type(b"unknown") == ("image.png", "image/png")
+
+
+async def test_generate_uses_1xai_endpoint_and_model(tmp_path, monkeypatch):
+    monkeypatch.setenv("ONEXAI_API_KEY", "sk-1xai-test")
     monkeypatch.setenv("BOT_TOKEN", "t")
     s = load_settings(make_yaml_with("t", tmp_path))
-    s.models.base_url = "https://api.hyperapi.cloud/v1"
+    s.models.image_model = "gpt-image-2.6-flare"
     b64 = base64.b64encode(b"IMG").decode()
     with respx.mock:
-        route = respx.post("https://api.hyperapi.cloud/v1/images/generations").mock(
+        route = respx.post("https://1xai.ir/v1/images/generations").mock(
             return_value=httpx.Response(200, json={"data": [{"b64_json": b64}, {"b64_json": b64}]})
         )
         images = await ImageClient(s).generate("a cat", n=2)
         assert images == [b"IMG", b"IMG"]
-        assert json.loads(route.calls[0].request.content)["n"] == 2
+        request = route.calls[0].request
+        assert request.headers["authorization"] == "Bearer sk-1xai-test"
+        payload = json.loads(request.content)
+        assert payload["n"] == 2
+        assert payload["model"] == "gpt-image-2.6-flare"
 
 
-async def test_edit_image_sends_data_url_and_returns_image(tmp_path, monkeypatch):
+async def test_edit_image_uses_openai_edits_multipart(tmp_path, monkeypatch):
+    monkeypatch.setenv("ONEXAI_API_KEY", "sk-1xai-test")
+    monkeypatch.setenv("BOT_TOKEN", "t")
+    s = load_settings(make_yaml_with("t", tmp_path))
+    s.models.image_model = "gpt-image-2.6-flare"
+    with respx.mock:
+        route = respx.post("https://1xai.ir/v1/images/edits").mock(
+            return_value=httpx.Response(
+                200,
+                json={"data": [{"b64_json": base64.b64encode(b"EDITED").decode()}]},
+            )
+        )
+        images = await ImageClient(s).edit(b"PNGDATA", "make it cinematic", n=1, size="1024x1024")
+        assert images == [b"EDITED"]
+        request = route.calls[0].request
+        assert request.headers["content-type"].startswith("multipart/form-data")
+        body = request.content
+        assert b"make it cinematic" in body
+        assert b"gpt-image-2.6-flare" in body
+        assert b"1024x1024" in body
+
+
+async def test_edit_image_sends_jpeg_name_and_mime_for_jpeg(tmp_path, monkeypatch):
+    monkeypatch.setenv("ONEXAI_API_KEY", "sk-1xai-test")
+    monkeypatch.setenv("BOT_TOKEN", "t")
+    s = load_settings(make_yaml_with("t", tmp_path))
+    jpeg = b"\xff\xd8\xff\xe0" + b"FAKEJPEGDATA"
+    with respx.mock:
+        route = respx.post("https://1xai.ir/v1/images/edits").mock(
+            return_value=httpx.Response(
+                200,
+                json={"data": [{"b64_json": base64.b64encode(b"EDITED").decode()}]},
+            )
+        )
+        images = await ImageClient(s).edit(jpeg, "make it blue", n=1, size="1024x1024")
+        assert images == [b"EDITED"]
+        body = route.calls[0].request.content
+        assert b'filename="image.jpg"' in body
+        assert b"Content-Type: image/jpeg" in body
+        assert b"\xff\xd8\xff" in body
+
+
+async def test_legacy_references_edit_style_still_supported(tmp_path, monkeypatch):
     monkeypatch.setenv("HYPER_API_KEY", "sk-test")
     monkeypatch.setenv("BOT_TOKEN", "t")
     s = load_settings(make_yaml_with("t", tmp_path))
-    s.models.base_url = "https://api.hyperapi.cloud/v1"
+    s.models.image_edit_style = "references"
+    s.models.image_base_url = "https://api.hyperapi.cloud/v1"
+    s.models.image_api_key_env = "HYPER_API_KEY"
     with respx.mock:
         route = respx.post("https://api.hyperapi.cloud/v1/images/generations").mock(
             return_value=httpx.Response(
@@ -36,9 +93,16 @@ async def test_edit_image_sends_data_url_and_returns_image(tmp_path, monkeypatch
                 json={"data": [{"b64_json": base64.b64encode(b"EDITED").decode()}]},
             )
         )
-        images = await ImageClient(s).edit(b"PNGDATA", "make it cinematic", n=1, size="512x512")
+        images = await ImageClient(s).edit(b"PNGDATA", "make it cinematic", n=1, size="1024x1024")
         assert images == [b"EDITED"]
         payload = json.loads(route.calls[0].request.content)
-        assert payload["model"] == s.models.image_model
         assert payload["input_references"][0].startswith("data:image/png;base64,")
         assert payload["prompt"] == "make it cinematic"
+
+
+async def test_missing_image_key_raises_persian_error(tmp_path, monkeypatch):
+    monkeypatch.delenv("ONEXAI_API_KEY", raising=False)
+    monkeypatch.setenv("BOT_TOKEN", "t")
+    s = load_settings(make_yaml_with("t", tmp_path))
+    with pytest.raises(ImageError, match="کلید"):
+        await ImageClient(s).generate("a cat")

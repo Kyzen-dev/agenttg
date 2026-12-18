@@ -1,9 +1,11 @@
 """PTB Application wiring: handlers, callbacks, errors, scoped commands."""
 from __future__ import annotations
 
+import base64
 import logging
 
 from telegram import BotCommand, BotCommandScopeChat, InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.constants import ChatAction
 from telegram.error import BadRequest
 from telegram.ext import (
     Application,
@@ -12,6 +14,7 @@ from telegram.ext import (
     CommandHandler,
     InlineQueryHandler,
     MessageHandler,
+    PreCheckoutQueryHandler,
     TypeHandler,
     filters,
 )
@@ -21,6 +24,13 @@ from agenttg.config import Settings
 from agenttg.telegram import handlers as h
 from agenttg.telegram.auth import AuthMiddleware, is_admin
 from agenttg.telegram.document_handlers import on_docs, on_document, on_forgetdoc
+from agenttg.telegram.economy_handlers import (
+    answer_pre_checkout,
+    apply_successful_payment,
+    on_balance,
+    on_buy,
+    send_package_invoice,
+)
 from agenttg.telegram.history_handlers import on_history
 from agenttg.telegram.image_handlers import (
     DEFAULT_STUDIO,
@@ -38,9 +48,20 @@ from agenttg.telegram.image_handlers import (
     studio_keyboard,
     studio_text,
 )
-from agenttg.telegram.inline_handlers import on_chosen_inline_result, on_inline_query
-from agenttg.telegram.keyboards import back_row, settings_keyboard, start_keyboard, voice_choice_keyboard
+from agenttg.telegram.inline_handlers import (
+    on_chosen_inline_result,
+    on_inline_query,
+    on_inline_show,
+)
+from agenttg.telegram.keyboards import (
+    back_row,
+    panel_keyboard,
+    settings_keyboard,
+    start_keyboard,
+    voice_choice_keyboard,
+)
 from agenttg.telegram.reminder_handlers import on_cancel_reminder, on_reminders
+from agenttg.telegram.summary_handlers import on_summary
 from agenttg.telegram.tts_handlers import VOICES, on_pending_tts, on_tts, tts_model_keyboard
 from agenttg.telegram.voice_studio_handlers import (
     on_voice_studio,
@@ -50,6 +71,7 @@ from agenttg.telegram.voice_studio_handlers import (
     voice_studio_keyboard,
     voice_studio_text,
 )
+from agenttg.telegram_actions.aliases import AliasStore
 from agenttg.telegram_actions.approvals import ApprovalManager
 from agenttg.telegram_actions.audit import AuditLog
 from agenttg.telegram_actions.journal import MessageJournal
@@ -60,8 +82,15 @@ logger = logging.getLogger(__name__)
 BASE_COMMANDS = [
     ("start", "شروع و معرفی"),
     ("new", "گفتگوی جدید"),
+    ("summary", "خلاصهٔ چت گروه"),
+    ("stop", "توقف پاسخ"),
     ("memory", "حافظهٔ من"),
     ("voice", "حالت پاسخ صوتی"),
+    ("buy", "خرید اعتبار"),
+    ("balance", "موجودی اعتبار"),
+    ("terms", "شرایط استفاده"),
+    ("privacy", "حریم خصوصی"),
+    ("alias", "نام مستعار مخاطب"),
     ("help", "راهنما"),
 ]
 ADMIN_EXTRA = [("model", "تغییر مدل"), ("status", "وضعیت سرویس"), ("audit", "گزارش اکشن‌ها")]
@@ -76,35 +105,161 @@ def _start_kb(deps) -> InlineKeyboardMarkup:
 
 
 async def _post_init(app: Application) -> None:
+    if app.bot_data.get("_runtime_ready"):
+        return
+    app.bot_data["_runtime_ready"] = True
     settings = app.bot_data["settings"]
     journal = MessageJournal(actions_db_path(settings))
     await journal.setup()
     app.bot_data["journal"] = journal
+    deps = app.bot_data.get("deps")
+    if deps is not None:
+        deps.journal = journal
     approvals = ApprovalManager(actions_db_path(settings))
     await approvals.setup()
+    await approvals.expire_pending()
+    await approvals.prune()
     app.bot_data["approvals"] = approvals
+    await journal.prune()
+    audit = AuditLog(actions_db_path(settings))
+    await audit.setup()
+    await audit.prune()
+    aliases = AliasStore(actions_db_path(settings))
+    await aliases.setup()
+    app.bot_data["aliases"] = aliases
     await app.bot.set_my_commands([BotCommand(c, d) for c, d in commands_for(False)])
     for admin_id in settings.bot.admin_ids:
         await app.bot.set_my_commands(
             [BotCommand(c, d) for c, d in commands_for(True)],
             scope=BotCommandScopeChat(chat_id=admin_id),
         )
-    if settings.webapp.enabled:
+    if settings.webapp.enabled and settings.webapp.public_url.startswith("https://"):
         from telegram import MenuButtonWebApp, WebAppInfo
 
-        await app.bot.set_chat_menu_button(
-            menu_button=MenuButtonWebApp(text="🎛 پنل", web_app=WebAppInfo(url=settings.webapp.public_url))
-        )
+        try:
+            await app.bot.set_chat_menu_button(
+                menu_button=MenuButtonWebApp(text="🎛 پنل", web_app=WebAppInfo(url=settings.webapp.public_url))
+            )
+        except Exception as exc:
+            logger.warning("set_chat_menu_button failed (non-fatal): %s", exc)
 
 
 async def _cmd_start(update, context):
     deps = context.bot_data["deps"]
+    if deps.credits is not None:
+        await deps.credits.ensure_welcome(update.effective_user.id)
+    if context.args and context.args[0].lower() == "buy":
+        await _cmd_buy(update, context)
+        return
     await update.message.reply_text(h.START_TEXT, reply_markup=_start_kb(deps))
+
+
+async def _cmd_buy(update, context):
+    deps = context.bot_data["deps"]
+    text, markup = await on_buy(deps, update.effective_user.id)
+    await update.message.reply_text(text, reply_markup=markup)
+
+
+async def _cmd_balance(update, context):
+    deps = context.bot_data["deps"]
+    await update.message.reply_text(await on_balance(deps, update.effective_user.id))
+
+
+def _public_page(deps, name: str) -> str:
+    base = deps.settings.webapp.public_url.rstrip("/")
+    return f"{base}/{name}.html"
+
+
+async def _cmd_terms(update, context):
+    deps = context.bot_data["deps"]
+    if not deps.settings.webapp.enabled:
+        await update.message.reply_text("صفحهٔ شرایط در این نصب فعال نیست.")
+        return
+    await update.message.reply_text(f"📜 شرایط استفاده:\n{_public_page(deps, 'terms')}")
+
+
+async def _cmd_privacy(update, context):
+    deps = context.bot_data["deps"]
+    if not deps.settings.webapp.enabled:
+        await update.message.reply_text("صفحهٔ حریم خصوصی در این نصب فعال نیست.")
+        return
+    await update.message.reply_text(f"🔐 حریم خصوصی:\n{_public_page(deps, 'privacy')}")
+
+
+async def _cmd_alias(update, context):
+    aliases = context.bot_data.get("aliases")
+    if aliases is None:
+        await update.message.reply_text("سامانهٔ نام مستعار آماده نیست؛ ربات را ری‌استارت کن.")
+        return
+    uid = update.effective_user.id
+    args = context.args or []
+    if not args:
+        rows = await aliases.list(uid)
+        if not rows:
+            await update.message.reply_text("هنوز نام مستعاری نساخته‌ای.\nمثال: /alias علی 6144579221")
+            return
+        lines = ["🏷 نام‌های مستعار:"] + [f"• {r['alias']} → {r['chat_id']}" for r in rows]
+        await update.message.reply_text("\n".join(lines))
+        return
+    if args[0].lower() in ("del", "حذف") and len(args) >= 2:
+        ok = await aliases.delete(uid, args[1])
+        await update.message.reply_text("🗑 حذف شد." if ok else "نام مستعار پیدا نشد.")
+        return
+    if len(args) < 2:
+        await update.message.reply_text("فرمت: /alias <نام> <آیدی عددی>\nحذف: /alias del <نام>")
+        return
+    try:
+        chat_id = int(args[1])
+    except ValueError:
+        await update.message.reply_text("آیدی باید عددی باشد (مثلاً 6144579221).")
+        return
+    await aliases.set(uid, args[0], chat_id)
+    await update.message.reply_text(f"✅ نام «{args[0]}» به {chat_id} وصل شد.")
 
 
 async def _cmd_new(update, context):
     deps = context.bot_data["deps"]
     text = await h.on_new(deps, update.effective_chat.id)
+    await update.message.reply_text(text)
+
+
+async def _cmd_stop(update, context):
+    deps = context.bot_data["deps"]
+    chat_id = update.effective_chat.id
+    deps.user_state.setdefault(chat_id, {})["stop"] = True
+    msg = getattr(update, "effective_message", None) or update.message
+    await msg.reply_text("⛔ درخواست توقف ثبت شد.")
+
+
+async def _cmd_summary(update, context):
+    chat = update.effective_chat
+    if chat.type == "private":
+        await update.message.reply_text(
+            "📋 دستور /summary فقط در گروه‌ها کار می‌کند؛ آن را در گروه بزن تا پیام‌های ثبت‌شده را خلاصه کنم."
+        )
+        return
+    deps = context.bot_data["deps"]
+    uid = update.effective_user.id
+    if not is_admin(deps.settings, uid):
+        allowed = False
+        try:
+            member = await context.bot.get_chat_member(chat.id, uid)
+            status = getattr(member, "status", "")
+            status_value = str(getattr(status, "value", status)).lower()
+            allowed = status_value in ("administrator", "creator")
+        except Exception:
+            allowed = False
+        if not allowed:
+            await update.message.reply_text(
+                "⛔ فقط ادمین‌های همین گروه یا مالک ربات می‌توانند خلاصهٔ چت را بگیرند."
+            )
+            return
+    arg = context.args[0] if context.args else None
+    try:
+        await context.bot.send_chat_action(chat.id, ChatAction.TYPING)
+    except Exception:
+        pass
+    text = await on_summary(deps, chat.id, arg, update.effective_user.id)
     await update.message.reply_text(text)
 
 
@@ -147,7 +302,11 @@ async def _cmd_voices(update, context):
 
 
 async def _cmd_history(update, context):
-    await on_history(context.bot_data["deps"], update.effective_chat.id, context.bot)
+    deps = context.bot_data["deps"]
+    if not is_admin(deps.settings, update.effective_user.id):
+        await update.message.reply_text("🕘 تاریخچهٔ صوتی فعلاً فقط برای مالک ربات در دسترس است.")
+        return
+    await on_history(deps, update.effective_chat.id, context.bot)
 
 
 async def _cmd_image(update, context):
@@ -180,12 +339,52 @@ async def _cmd_forgetdoc(update, context):
     await update.message.reply_text("🗑 سند حذف شد." if ok else "سند پیدا نشد.")
 
 
+async def _journal_media(context, update, kind: str, meta: str, caption: str = "") -> None:
+    """ثبت رسانه‌های گروه در ژورنال تا ابزار get_recent_media بتواند ببیند."""
+    if update.effective_chat.type == "private":
+        return
+    journal = context.bot_data.get("journal")
+    if journal is None:
+        return
+    user = update.effective_user
+    try:
+        await journal.record(
+            update.effective_chat.id,
+            update.message.message_id,
+            (user.full_name if user else "") or "",
+            caption,
+            user_id=user.id if user else 0,
+            kind=kind,
+            meta=meta or "",
+        )
+    except Exception as exc:
+        logger.debug("journal media record failed: %s", exc)
+
+
 async def _on_photo(update, context):
     deps = context.bot_data["deps"]
     uid = update.effective_user.id
     state = deps.user_state.get(uid, {})
+    if update.effective_chat.type != "private" and update.message.photo:
+        await _journal_media(context, update, "photo", update.message.photo[-1].file_id, update.message.caption or "")
     if not state.get("awaiting_image_edit"):
-        await update.message.reply_text("🖼 از دکمهٔ «ویرایش عکس من» در 🎬 استودیو تصویر استفاده کن.")
+        if not update.message.photo:
+            await update.message.reply_text("🖼 عکسی در پیام پیدا نشد.")
+            return
+        tg_file = await update.message.photo[-1].get_file()
+        data = bytes(await tg_file.download_as_bytearray())
+        if len(data) > 5 * 1024 * 1024:
+            await update.message.reply_text("🖼 حجم عکس بیش از حد مجاز است؛ عکس کوچک‌تری بفرست.")
+            return
+        caption = (update.message.caption or "").strip() or "این عکس را تحلیل کن."
+        encoded = base64.b64encode(data).decode("ascii")
+        content = [
+            {"type": "text", "text": caption},
+            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{encoded}"}},
+        ]
+        await h.on_text(
+            deps, update.effective_chat.id, uid, caption, context.bot, content=content
+        )
         return
     from pathlib import Path
     from uuid import uuid4
@@ -200,16 +399,27 @@ async def _on_photo(update, context):
         await on_image_edit(deps, uid, update.effective_chat.id, path.read_bytes(), update.message.caption or "", context.bot)
     finally:
         path.unlink(missing_ok=True)
-
-
 async def _on_document(update, context):
     from pathlib import Path
     from uuid import uuid4
 
     deps = context.bot_data["deps"]
     doc = update.message.document
+    if update.effective_chat.type != "private":
+        await _journal_media(context, update, "document", doc.file_id, update.message.caption or doc.file_name or "")
+    if doc.file_size and doc.file_size > 20 * 1024 * 1024:
+        await update.message.reply_text("📚 حجم فایل بیشتر از ۲۰ مگابایت است؛ لطفاً فایل کوچک‌تری بفرست.")
+        return
+    allowed = True
+    retry_after = 0
+    if update.effective_user.id not in deps.settings.bot.admin_ids:
+        allowed, retry_after = deps.cost_limiter.check(update.effective_user.id)
+    if not allowed:
+        await update.message.reply_text(f"⏳ سهمیهٔ پردازش فایل فعلاً پر است؛ حدود {retry_after} ثانیه بعد دوباره تلاش کن.")
+        return
     tg_file = await doc.get_file()
-    path = Path("data/tmp") / f"{uuid4().hex}_{doc.file_name}"
+    safe_name = Path(doc.file_name or "document").name
+    path = Path("data/tmp") / f"{uuid4().hex}_{safe_name}"
     path.parent.mkdir(parents=True, exist_ok=True)
     await tg_file.download_to_drive(path)
     try:
@@ -283,6 +493,9 @@ async def _on_voice(update, context):
 
     deps = context.bot_data["deps"]
     media = update.message.voice or update.message.audio
+    if update.effective_chat.type != "private":
+        kind = "voice" if update.message.voice else "audio"
+        await _journal_media(context, update, kind, media.file_id, update.message.caption or "")
     tg_file = await media.get_file()
     path = Path("data/tmp") / f"{uuid4().hex}.ogg"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -304,9 +517,14 @@ async def _cmd_model(update, context):
 
 async def _on_text(update, context):
     deps = context.bot_data["deps"]
-    message = update.message
-    text = message.text or ""
-    uid = update.effective_user.id
+    message = getattr(update, "effective_message", None) or getattr(update, "message", None)
+    if message is None or not message.text:
+        return
+    text = message.text
+    user = update.effective_user
+    if user is None:
+        return
+    uid = user.id
     if deps.user_state.get(uid, {}).get("awaiting_tts"):
         deps.user_state[uid]["tts_text"] = text
         await on_pending_tts(deps, uid, context.bot, update.effective_chat.id)
@@ -323,7 +541,9 @@ async def _on_text(update, context):
         journal = context.bot_data.get("journal")
         if journal is not None:
             await journal.record(
-                update.effective_chat.id, message.message_id, update.effective_user.full_name or "", text
+                update.effective_chat.id, message.message_id,
+                update.effective_user.full_name or "", text,
+                user_id=update.effective_user.id,
             )
         bot_username = context.bot.username
         mentioned = bool(bot_username) and f"@{bot_username}" in text
@@ -342,24 +562,49 @@ async def _on_text(update, context):
 
 
 async def _safe_edit(query, text: str, reply_markup=None) -> None:
-    """ویرایش امن منوها؛ ویرایش بدون تغییر در تلگرام خطا نیست، no-op است."""
+    """ویرایش امن منوها؛ ویرایش بدون تغییر یا پیام حذف‌شده در تلگرام no-op است."""
     try:
         await query.edit_message_text(text, reply_markup=reply_markup)
     except BadRequest as exc:
-        if "Message is not modified" not in str(exc):
+        message = str(exc).lower()
+        ignored = (
+            "message is not modified",
+            "message to edit not found",
+            "message not found",
+            "message_id_invalid",
+            "message can't be edited",
+            "message can't be deleted",
+        )
+        if not any(token in message for token in ignored):
             raise
 
 
 async def _on_callback(update, context):
     query = update.callback_query
-    await query.answer()
+    try:
+        await query.answer()
+    except Exception as exc:
+        logger.debug("callback answer failed (stale query?): %s", exc)
     deps = context.bot_data["deps"]
     uid = update.effective_user.id
     chat_id = update.effective_chat.id if update.effective_chat is not None else update.effective_user.id
     data = query.data or ""
 
     if data == "nav:start" or data == "noop:chat":
-        await _safe_edit(query, h.START_TEXT, reply_markup=_start_kb(deps))
+        if getattr(query, "inline_message_id", None):
+            await _safe_edit(
+                query,
+                h.START_TEXT,
+                reply_markup=panel_keyboard(getattr(context.bot, "username", None)),
+            )
+        else:
+            await _safe_edit(query, h.START_TEXT, reply_markup=_start_kb(deps))
+    elif data.startswith("inline:show"):
+        job_id = data.split(":", 2)[2] if data.count(":") >= 2 else ""
+        if not job_id:
+            jobs = deps.user_state.get(uid, {}).get("inline_jobs", {})
+            job_id = next(reversed(jobs), "")
+        await on_inline_show(deps, job_id, uid, query, context.bot)
     elif data == "nav:chat":
         await _safe_edit(
             query,
@@ -390,6 +635,9 @@ async def _on_callback(update, context):
     elif data.startswith("vstudio:"):
         key = data.split(":", 1)[1]
         if key == "history":
+            if not is_admin(deps.settings, uid):
+                await _safe_edit(query, "🕘 تاریخچهٔ صوتی فعلاً فقط برای مالک ربات در دسترس است.", reply_markup=voice_studio_keyboard(deps.user_state[uid]))
+                return
             await on_history(deps, chat_id, context.bot)
         else:
             if key == "stt":
@@ -502,23 +750,51 @@ async def _on_callback(update, context):
             await on_tts(deps, uid, chat_id, text, "mini", data.rsplit(":", 1)[1], context.bot)
     elif data.startswith("set_voice_name:"):
         filename = data.split(":", 1)[1]
-        deps.settings.voice.voice = filename
-        await query.edit_message_text(f"✅ صدای پیش‌فرض روی {filename} تنظیم شد.")
+        if deps.settings_store is not None:
+            await deps.settings_store.set(uid, tts_voice=filename)
+        deps.user_state.setdefault(uid, {})["tts_voice"] = filename
+        await query.edit_message_text(f"✅ صدای پیش‌فرض تو روی {filename} تنظیم شد.")
     elif data == "stop:gen":
         deps.user_state.setdefault(chat_id, {})["stop"] = True
+    elif data.startswith("buy:"):
+        key = data.split(":", 1)[1]
+        try:
+            ok = await send_package_invoice(context.bot, chat_id, key)
+        except Exception as exc:
+            logger.warning("send invoice failed: %s", exc)
+            ok = False
+        if not ok:
+            await _safe_edit(query, "⚠️ ساخت فاکتور ممکن نشد؛ کمی بعد دوباره تلاش کن.")
     elif data.startswith(("approve:", "deny:")):
         if not is_admin(deps.settings, uid):
             await _safe_edit(query, "⛔ فقط مالک می‌تواند اکشن حساس را تأیید کند.", reply_markup=InlineKeyboardMarkup([back_row()]))
             return
-        approvals = context.bot_data["approvals"]
+        approvals = context.bot_data.get("approvals")
+        if approvals is None:
+            await _safe_edit(query, "⚠️ سامانهٔ تأیید آماده نیست؛ ربات را یک‌بار ری‌استارت کن.")
+            return
         approved = data.startswith("approve:")
         ok = await approvals.resolve(int(data.split(":", 1)[1]), approved, uid)
+        logger.info("approval callback id=%s approved=%s by=%s ok=%s", data, approved, uid, ok)
         suffix = "✅ تأیید و اجرا شد" if ok and approved else "❌ رد شد" if ok else "⏱ منقضی یا نامعتبر"
-        await _safe_edit(query, f"{query.message.text}\n\n{suffix}")
+        base_text = "⚠️ درخواست اکشن حساس"
+        if getattr(query, "message", None) is not None and getattr(query.message, "text", None):
+            base_text = query.message.text
+        await _safe_edit(query, f"{base_text}\n\n{suffix}")
 
 
 async def _on_inline_query(update, context):
     await on_inline_query(context.bot_data["deps"], update.inline_query, context.bot)
+
+
+async def _on_pre_checkout(update, context):
+    await answer_pre_checkout(update.pre_checkout_query)
+
+
+async def _on_successful_payment(update, context):
+    deps = context.bot_data["deps"]
+    text = await apply_successful_payment(deps, update.effective_user.id, update.message.successful_payment)
+    await update.message.reply_text(text)
 
 
 async def _on_chosen_inline_result(update, context):
@@ -532,6 +808,11 @@ async def _on_error(update, context):
             await update.effective_message.reply_text("⚠️ خطای غیرمنتظره رخ داد. لطفاً دوباره تلاش کنید.")
     except Exception:
         logger.debug("failed to notify user about error")
+
+
+async def initialize_runtime(app: Application) -> None:
+    """Explicit post-start init for custom loops (PTB calls post_init only in run_polling)."""
+    await _post_init(app)
 
 
 def build_application(settings: Settings, deps) -> Application:
@@ -548,6 +829,8 @@ def build_application(settings: Settings, deps) -> Application:
     app.add_handler(TypeHandler(Update, AuthMiddleware(settings)), group=-1)
     app.add_handler(CommandHandler("start", _cmd_start))
     app.add_handler(CommandHandler("new", _cmd_new))
+    app.add_handler(CommandHandler("summary", _cmd_summary))
+    app.add_handler(CommandHandler("stop", _cmd_stop))
     app.add_handler(CommandHandler("memory", _cmd_memory))
     app.add_handler(CommandHandler("reminders", _cmd_reminders))
     app.add_handler(CommandHandler("briefing", _cmd_briefing))
@@ -556,6 +839,11 @@ def build_application(settings: Settings, deps) -> Application:
     app.add_handler(CommandHandler("status", _cmd_status))
     app.add_handler(CommandHandler("audit", _cmd_audit))
     app.add_handler(CommandHandler("model", _cmd_model))
+    app.add_handler(CommandHandler("buy", _cmd_buy))
+    app.add_handler(CommandHandler("balance", _cmd_balance))
+    app.add_handler(CommandHandler("terms", _cmd_terms))
+    app.add_handler(CommandHandler("privacy", _cmd_privacy))
+    app.add_handler(CommandHandler("alias", _cmd_alias))
     app.add_handler(CommandHandler("voice", _cmd_voice))
     app.add_handler(CommandHandler("tts", _cmd_tts))
     app.add_handler(CommandHandler("voices", _cmd_voices))
@@ -571,6 +859,8 @@ def build_application(settings: Settings, deps) -> Application:
     app.add_handler(ChosenInlineResultHandler(_on_chosen_inline_result))
     app.add_handler(CallbackQueryHandler(_on_callback))
     app.add_handler(MessageHandler(filters.VOICE | filters.AUDIO, _on_voice))
+    app.add_handler(PreCheckoutQueryHandler(_on_pre_checkout))
+    app.add_handler(MessageHandler(filters.SUCCESSFUL_PAYMENT, _on_successful_payment))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, _on_text))
     app.add_error_handler(_on_error)
     return app

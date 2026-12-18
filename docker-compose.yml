@@ -1,0 +1,40 @@
+services:
+  agent:
+    build: .
+    env_file:
+      - .env
+    environment:
+      AGENTTG_CONFIG: /app/config.yaml
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+      - ./data:/app/data
+      - ./logs:/app/logs
+      - ./backups:/app/backups
+    ports:
+      - "127.0.0.1:8766:8766"
+    depends_on:
+      - cilla
+    restart: unless-stopped
+
+  cilla:
+    image: ${CILLA_IMAGE:-cilla-persian-tts:latest}
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2
+    depends_on:
+      - agent
+    environment:
+      DOMAIN: ${WEBAPP_DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  caddy_config:

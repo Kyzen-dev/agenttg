@@ -18,8 +18,12 @@ _NOW = "\n\nزمان فعلی: {now_text}"
 _MEMORY = "\n\n{memories_text}"
 
 
-def build_system_prompt(persona: PersonaSettings, memories_text: str, now_text: str) -> str:
+def build_system_prompt(
+    persona: PersonaSettings, memories_text: str, now_text: str, language: str = "fa"
+) -> str:
     prompt = _BASE.format(name=persona.name, tone=persona.tone) + _NOW.format(now_text=now_text)
+    if (language or "fa").lower().startswith("en"):
+        prompt += "\n\nLanguage rule: reply in English unless the user explicitly asks for another language."
     if memories_text:
         prompt += _MEMORY.format(memories_text=memories_text)
     return prompt

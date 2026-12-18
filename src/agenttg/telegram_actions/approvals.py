@@ -27,6 +27,8 @@ class ApprovalManager:
     async def setup(self) -> None:
         Path(self._db).parent.mkdir(parents=True, exist_ok=True)
         async with aiosqlite.connect(self._db) as db:
+            await db.execute("PRAGMA journal_mode=WAL")
+            await db.execute("PRAGMA busy_timeout=10000")
             await db.executescript(_SCHEMA)
             await db.commit()
 
@@ -55,6 +57,26 @@ class ApprovalManager:
             async with db.execute("SELECT status FROM approvals WHERE id=?", (approval_id,)) as cur:
                 row = await cur.fetchone()
         return row[0] if row else "expired"
+
+    async def approver(self, approval_id: int) -> int | None:
+        async with aiosqlite.connect(self._db) as db:
+            async with db.execute("SELECT approver_id FROM approvals WHERE id=?", (approval_id,)) as cur:
+                row = await cur.fetchone()
+        return row[0] if row else None
+
+    async def expire_pending(self) -> int:
+        """On startup, requests from a previous process can no longer be approved."""
+        async with aiosqlite.connect(self._db) as db:
+            cur = await db.execute("UPDATE approvals SET status='expired' WHERE status='pending'")
+            await db.commit()
+            return cur.rowcount
+
+    async def prune(self, days: int = 7) -> int:
+        cutoff = time.time() - days * 86400
+        async with aiosqlite.connect(self._db) as db:
+            cur = await db.execute("DELETE FROM approvals WHERE created_at < ?", (cutoff,))
+            await db.commit()
+            return cur.rowcount
 
     async def wait(self, approval_id: int, timeout: float = 120, poll: float = 0.5) -> bool:
         deadline = time.monotonic() + timeout

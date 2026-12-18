@@ -23,7 +23,7 @@ async def test_image_client_n_and_multi_photo(settings, monkeypatch):
     bot = __import__("tests.test_telegram_handlers", fromlist=["FakeBot"]).FakeBot()
     bot.photos = []
     await on_image(deps, 111, 111, "گربه", bot, genre="cinematic", light="golden", aspect="16:9", n=2)
-    assert calls["n"] == 2 and calls["size"] == "1024x576"
+    assert calls["n"] == 2 and calls["size"] == "1536x1024"
     assert len(bot.photos) == 2
 
 
