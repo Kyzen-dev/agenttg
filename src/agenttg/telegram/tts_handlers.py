@@ -6,7 +6,7 @@ import logging
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 from agenttg.agent import Deps
-from agenttg.telegram.keyboards import back_row
+from agenttg.telegram.keyboards import back_markup_for, back_row
 from agenttg.telegram.progress import ProgressCard
 from agenttg.voice.audio import wav_to_ogg
 from agenttg.voice.cilla import CillaVoiceClient, VoiceUnavailableError
@@ -85,7 +85,11 @@ async def on_tts(deps: Deps, user_id: int, chat_id: int, text: str, model: str, 
     if user_id not in deps.settings.bot.admin_ids:
         allowed, retry_after = deps.cost_limiter.check(user_id)
         if not allowed:
-            await bot.send_message(chat_id, f"⏳ سهمیهٔ صدا فعلاً پر است؛ حدود {retry_after} ثانیه بعد دوباره تلاش کن.")
+            await bot.send_message(
+            chat_id,
+            f"⏳ سهمیهٔ صدا فعلاً پر است؛ حدود {retry_after} ثانیه بعد دوباره تلاش کن.",
+            reply_markup=back_markup_for(chat_id),
+        )
             return
         if deps.credits is not None:
             if not await deps.credits.spend(user_id, 1, "tts"):

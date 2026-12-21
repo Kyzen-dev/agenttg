@@ -68,9 +68,13 @@ from agenttg.telegram.inline_handlers import (
     on_inline_show,
 )
 from agenttg.telegram.keyboards import (
+    RESEARCH_PRESETS,
+    back_markup_for,
     back_row,
+    model_picker_keyboard,
     panel_keyboard,
     post_feedback_keyboard,
+    research_keyboard,
     settings_keyboard,
     start_keyboard,
     voice_choice_keyboard,
@@ -155,6 +159,7 @@ async def _prefs(deps, uid: int) -> dict:
         "language": state.get("language") or stored.get("language") or "fa",
         "briefing_enabled": briefing_raw != "off",
         "persona_tone": state.get("persona_tone") or stored.get("persona_tone") or deps.settings.persona.tone,
+        "model_spec": state.get("model_spec") or stored.get("model_spec") or deps.settings.models.main,
     }
 
 
@@ -167,6 +172,7 @@ async def _settings_keyboard(deps, uid: int) -> InlineKeyboardMarkup:
         language=prefs["language"],
         briefing_enabled=prefs["briefing_enabled"],
         persona_label=h.persona_preset_label(prefs["persona_tone"]),
+        model_label=h.model_label(prefs["model_spec"]),
     )
 
 
@@ -177,6 +183,7 @@ async def _settings_text(deps, uid: int) -> str:
         language=prefs["language"],
         briefing_enabled=prefs["briefing_enabled"],
         persona_tone=prefs["persona_tone"],
+        model_spec=prefs["model_spec"],
     )
 
 
@@ -412,7 +419,8 @@ async def _cmd_export(update, context):
     if update.effective_chat.type != "private":
         await update.message.reply_text(
             "🔒 برای امنیت، خروجی داده‌ها فقط در چت خصوصی با ربات فرستاده می‌شود؛ "
-            "همین دستور را در گفتگوی خصوصی بزن."
+            "همین دستور را در گفتگوی خصوصی بزن.",
+            reply_markup=_private_back_markup(update),
         )
         return
     try:
@@ -425,38 +433,61 @@ async def _cmd_export(update, context):
         )
     except Exception as exc:
         logger.warning("export failed: %s", exc)
-        await update.message.reply_text("⚠️ ساخت خروجی داده‌ها ممکن نشد؛ کمی بعد دوباره تلاش کن.")
+        await update.message.reply_text(
+            "⚠️ ساخت خروجی داده‌ها ممکن نشد؛ کمی بعد دوباره تلاش کن.",
+            reply_markup=_private_back_markup(update),
+        )
 
 
 async def _cmd_alias(update, context):
     aliases = context.bot_data.get("aliases")
     if aliases is None:
-        await update.message.reply_text("سامانهٔ نام مستعار آماده نیست؛ ربات را ری‌استارت کن.")
+        await update.message.reply_text(
+            "سامانهٔ نام مستعار آماده نیست؛ ربات را ری‌استارت کن.",
+            reply_markup=_private_back_markup(update),
+        )
         return
     uid = update.effective_user.id
     args = context.args or []
     if not args:
         rows = await aliases.list(uid)
         if not rows:
-            await update.message.reply_text("هنوز نام مستعاری نساخته‌ای.\nمثال: /alias علی 6144579221")
+            await update.message.reply_text(
+                "هنوز نام مستعاری نساخته‌ای.\nمثال: /alias علی 6144579221",
+                reply_markup=_private_back_markup(update),
+            )
             return
         lines = ["🏷 نام‌های مستعار:"] + [f"• {r['alias']} → {r['chat_id']}" for r in rows]
-        await update.message.reply_text("\n".join(lines))
+        await update.message.reply_text(
+            "\n".join(lines), reply_markup=_private_back_markup(update)
+        )
         return
     if args[0].lower() in ("del", "حذف") and len(args) >= 2:
         ok = await aliases.delete(uid, args[1])
-        await update.message.reply_text("🗑 حذف شد." if ok else "نام مستعار پیدا نشد.")
+        await update.message.reply_text(
+            "🗑 حذف شد." if ok else "نام مستعار پیدا نشد.",
+            reply_markup=_private_back_markup(update),
+        )
         return
     if len(args) < 2:
-        await update.message.reply_text("فرمت: /alias <نام> <آیدی عددی>\nحذف: /alias del <نام>")
+        await update.message.reply_text(
+            "فرمت: /alias <نام> <آیدی عددی>\nحذف: /alias del <نام>",
+            reply_markup=_private_back_markup(update),
+        )
         return
     try:
         chat_id = int(args[1])
     except ValueError:
-        await update.message.reply_text("آیدی باید عددی باشد (مثلاً 6144579221).")
+        await update.message.reply_text(
+            "آیدی باید عددی باشد (مثلاً 6144579221).",
+            reply_markup=_private_back_markup(update),
+        )
         return
     await aliases.set(uid, args[0], chat_id)
-    await update.message.reply_text(f"✅ نام «{args[0]}» به {chat_id} وصل شد.")
+    await update.message.reply_text(
+        f"✅ نام «{args[0]}» به {chat_id} وصل شد.",
+        reply_markup=_private_back_markup(update),
+    )
 
 
 async def _cmd_new(update, context):
@@ -470,7 +501,7 @@ async def _cmd_stop(update, context):
     chat_id = update.effective_chat.id
     deps.user_state.setdefault(chat_id, {})["stop"] = True
     msg = getattr(update, "effective_message", None) or update.message
-    await msg.reply_text("⛔ درخواست توقف ثبت شد.")
+    await msg.reply_text("⛔ درخواست توقف ثبت شد.", reply_markup=_private_back_markup(update))
 
 
 async def _cmd_youtube(update, context):
@@ -538,7 +569,10 @@ async def _cmd_tts(update, context):
     deps = context.bot_data["deps"]
     text = " ".join(context.args or []).strip()
     if not text:
-        await update.message.reply_text("برای تبدیل متن فارسی به گفتار: /tts سلام، این یک آزمایش است")
+        await update.message.reply_text(
+            "برای تبدیل متن فارسی به گفتار: /tts سلام، این یک آزمایش است",
+            reply_markup=_private_back_markup(update),
+        )
         return
     deps.user_state.setdefault(update.effective_user.id, {})["tts_text"] = text
     await update.message.reply_text("مدل یا صدای گوینده را انتخاب کن:", reply_markup=tts_model_keyboard())
@@ -556,7 +590,10 @@ async def _cmd_voices(update, context):
 async def _cmd_history(update, context):
     deps = context.bot_data["deps"]
     if not is_admin(deps.settings, update.effective_user.id):
-        await update.message.reply_text("🕘 تاریخچهٔ صوتی فعلاً فقط برای مالک ربات در دسترس است.")
+        await update.message.reply_text(
+            "🕘 تاریخچهٔ صوتی فعلاً فقط برای مالک ربات در دسترس است.",
+            reply_markup=_private_back_markup(update),
+        )
         return
     await on_history(deps, update.effective_chat.id, context.bot)
 
@@ -585,10 +622,15 @@ async def _cmd_docs(update, context):
 async def _cmd_forgetdoc(update, context):
     deps = context.bot_data["deps"]
     if not context.args or not context.args[0].isdigit():
-        await update.message.reply_text("استفاده: /forgetdoc <شناسهٔ سند>")
+        await update.message.reply_text(
+            "استفاده: /forgetdoc <شناسهٔ سند>", reply_markup=_private_back_markup(update)
+        )
         return
     ok = await on_forgetdoc(deps, int(context.args[0]), update.effective_user.id)
-    await update.message.reply_text("🗑 سند حذف شد." if ok else "سند پیدا نشد.")
+    await update.message.reply_text(
+        "🗑 سند حذف شد." if ok else "سند پیدا نشد.",
+        reply_markup=_private_back_markup(update),
+    )
 
 
 async def _journal_media(context, update, kind: str, meta: str, caption: str = "") -> None:
@@ -621,12 +663,18 @@ async def _on_photo(update, context):
         await _journal_media(context, update, "photo", update.message.photo[-1].file_id, update.message.caption or "")
     if not state.get("awaiting_image_edit"):
         if not update.message.photo:
-            await update.message.reply_text("🖼 عکسی در پیام پیدا نشد.")
+            await update.message.reply_text(
+                "🖼 عکسی در پیام پیدا نشد.",
+                reply_markup=back_markup_for(update.effective_chat.id),
+            )
             return
         tg_file = await update.message.photo[-1].get_file()
         data = bytes(await tg_file.download_as_bytearray())
         if len(data) > 5 * 1024 * 1024:
-            await update.message.reply_text("🖼 حجم عکس بیش از حد مجاز است؛ عکس کوچک‌تری بفرست.")
+            await update.message.reply_text(
+                "🖼 حجم عکس بیش از حد مجاز است؛ عکس کوچک‌تری بفرست.",
+                reply_markup=back_markup_for(update.effective_chat.id),
+            )
             return
         caption = (update.message.caption or "").strip() or "این عکس را تحلیل کن."
         encoded = base64.b64encode(data).decode("ascii")
@@ -660,14 +708,20 @@ async def _on_document(update, context):
     if update.effective_chat.type != "private":
         await _journal_media(context, update, "document", doc.file_id, update.message.caption or doc.file_name or "")
     if doc.file_size and doc.file_size > 20 * 1024 * 1024:
-        await update.message.reply_text("📚 حجم فایل بیشتر از ۲۰ مگابایت است؛ لطفاً فایل کوچک‌تری بفرست.")
+        await update.message.reply_text(
+            "📚 حجم فایل بیشتر از ۲۰ مگابایت است؛ لطفاً فایل کوچک‌تری بفرست.",
+            reply_markup=back_markup_for(update.effective_chat.id),
+        )
         return
     allowed = True
     retry_after = 0
     if update.effective_user.id not in deps.settings.bot.admin_ids:
         allowed, retry_after = deps.cost_limiter.check(update.effective_user.id)
     if not allowed:
-        await update.message.reply_text(f"⏳ سهمیهٔ پردازش فایل فعلاً پر است؛ حدود {retry_after} ثانیه بعد دوباره تلاش کن.")
+        await update.message.reply_text(
+            f"⏳ سهمیهٔ پردازش فایل فعلاً پر است؛ حدود {retry_after} ثانیه بعد دوباره تلاش کن.",
+            reply_markup=back_markup_for(update.effective_chat.id),
+        )
         return
     tg_file = await doc.get_file()
     safe_name = Path(doc.file_name or "document").name
@@ -749,7 +803,10 @@ async def _cmd_voice(update, context):
             reply_markup=await _settings_keyboard(deps, uid),
         )
     else:
-        await update.message.reply_text("حالت نامعتبر — یکی از off / on / auto را بفرست.")
+        await update.message.reply_text(
+            "حالت نامعتبر — یکی از off / on / auto را بفرست.",
+            reply_markup=_private_back_markup(update),
+        )
 
 
 async def _on_voice(update, context):
@@ -776,10 +833,22 @@ async def _on_voice(update, context):
 async def _cmd_model(update, context):
     deps = context.bot_data["deps"]
     uid = update.effective_user.id
-    if not context.args:
-        await update.message.reply_text("فرمت: /model provider:model — مثلاً /model 1xai:gpt-4o-mini")
+    if context.args and is_admin(deps.settings, uid):
+        await update.message.reply_text(
+            await h.on_model_set(deps, context.args[0], uid),
+            reply_markup=_private_back_markup(update),
+        )
         return
-    await update.message.reply_text(await h.on_model_set(deps, context.args[0], uid))
+    prefs = await _prefs(deps, uid)
+    text = "🤖 مدل شخصی تو\n\nمدلی که دوست داری گفتگوها باهاش انجام شوند را انتخاب کن (فقط برای خودت ذخیره می‌شود):"
+    if is_admin(deps.settings, uid):
+        text += "\n\nمالک: برای تغییر مدل سراسری ربات بنویس /model <provider:model>"
+    elif context.args:
+        text += "\n\nتغییر مدل سراسری فقط مخصوص مالک است؛ مدل شخصی‌ات را از همین‌جا انتخاب کن:"
+    await update.message.reply_text(
+        text,
+        reply_markup=model_picker_keyboard(h.user_model_options(deps.settings), prefs["model_spec"]),
+    )
 
 
 async def _on_text(update, context):
@@ -983,14 +1052,42 @@ async def _on_callback(update, context):
             ),
         )
     elif data == "nav:research":
+        fast = bool(deps.user_state.setdefault(uid, {}).get("research_fast"))
         await _safe_edit(
             query,
-            "🔍 برای تحقیق، فقط موضوع را بفرست. مثال‌ها:\n"
-            "• آخرین خبرهای AI رو با منبع بگو\n"
-            "• تفاوت LangGraph و PydanticAI رو مقایسه کن\n"
-            "• این لینک رو خلاصه کن: https://example.com",
-            reply_markup=InlineKeyboardMarkup([back_row()]),
+            "🔍 تحقیق سریع\n\n"
+            "یک موضوع را انتخاب کن تا فوری بررسی کنم، یا موضوع خودت را بنویس.\n"
+            "«حالت سریع» یعنی پاسخ با مدل کمکی؛ ارزان‌تر و سریع‌تر.",
+            reply_markup=research_keyboard(fast=fast),
         )
+    elif data.startswith("research:"):
+        parts = data.split(":")
+        mode = parts[1] if len(parts) > 1 else "q"
+        if mode == "fast":
+            state = deps.user_state.setdefault(uid, {})
+            state["research_fast"] = not state.get("research_fast", False)
+            await _safe_edit(
+                query,
+                "🔍 تحقیق سریع\n\n"
+                "یک موضوع را انتخاب کن تا فوری بررسی کنم، یا موضوع خودت را بنویس.\n"
+                "«حالت سریع» یعنی پاسخ با مدل کمکی؛ ارزان‌تر و سریع‌تر.",
+                reply_markup=research_keyboard(fast=bool(state["research_fast"])),
+            )
+        else:
+            try:
+                idx = int(parts[2])
+            except (ValueError, IndexError):
+                idx = -1
+            if 0 <= idx < len(RESEARCH_PRESETS):
+                force_spec = deps.settings.models.utility if mode == "f" else None
+                await h.on_text(
+                    deps,
+                    chat_id,
+                    uid,
+                    RESEARCH_PRESETS[idx][1],
+                    context.bot,
+                    force_spec=force_spec,
+                )
     elif data == "nav:reminders":
         text, markup = await on_reminders(deps, uid, context.bot)
         await _safe_edit(query, text, reply_markup=markup)
@@ -1100,7 +1197,7 @@ async def _on_callback(update, context):
     elif data == "nav:help":
         await _safe_edit(query, h.HELP_TEXT, reply_markup=_start_kb(deps))
     elif data == "nav:model":
-        await _safe_edit(query, "برای تغییر مدل بفرست: /model 1xai:gpt-4o-mini", reply_markup=InlineKeyboardMarkup([back_row()]))
+        await _safe_edit(query, "🤖 مدل سراسری (فقط مالک): /model <provider:model>\nمثلاً /model 1xai:gpt-4o-mini\nمدل شخصی هر کاربر از دکمهٔ «مدل من» در تنظیمات عوض می‌شود.", reply_markup=InlineKeyboardMarkup([back_row()]))
     elif data.startswith("set_voice:"):
         mode = data.split(":", 1)[1]
         await h.on_settings_toggle(deps, mode, uid)
@@ -1192,7 +1289,11 @@ async def _on_callback(update, context):
         if deps.settings_store is not None:
             await deps.settings_store.set(uid, tts_voice=filename)
         deps.user_state.setdefault(uid, {})["tts_voice"] = filename
-        await query.edit_message_text(f"✅ صدای پیش‌فرض تو روی {filename} تنظیم شد.")
+        await _safe_edit(
+            query,
+            f"✅ صدای پیش‌فرض تو روی {filename} تنظیم شد.",
+            reply_markup=InlineKeyboardMarkup([back_row()]),
+        )
     elif data == "stop:gen":
         deps.user_state.setdefault(chat_id, {})["stop"] = True
     elif data in ("fb:up", "fb:dn"):
@@ -1215,6 +1316,30 @@ async def _on_callback(update, context):
             await h.on_text(deps, chat_id, uid, last_text, context.bot)
     elif data == "link:go":
         await handle_link_summarize(deps, context.bot, chat_id, uid)
+    elif data == "model:pick":
+        prefs = await _prefs(deps, uid)
+        await _safe_edit(
+            query,
+            "🤖 مدل شخصی تو\n\nمدلی که دوست داری گفتگوها باهاش انجام شوند را انتخاب کن (فقط برای خودت ذخیره می‌شود):",
+            reply_markup=model_picker_keyboard(
+                h.user_model_options(deps.settings), prefs["model_spec"]
+            ),
+        )
+    elif data.startswith("model:set:"):
+        options = h.user_model_options(deps.settings)
+        try:
+            spec = options[int(data.rsplit(":", 1)[1])][0]
+        except (ValueError, IndexError):
+            spec = None
+        if spec:
+            deps.user_state.setdefault(uid, {})["model_spec"] = spec
+            if deps.settings_store is not None:
+                await deps.settings_store.set(uid, model_spec=spec)
+        await _safe_edit(
+            query,
+            await _settings_text(deps, uid),
+            reply_markup=await _settings_keyboard(deps, uid),
+        )
     elif data == "persona:next":
         prefs = await _prefs(deps, uid)
         tones = [tone for _, tone in h.PERSONA_PRESETS]
@@ -1305,7 +1430,16 @@ async def _on_callback(update, context):
             logger.warning("send invoice failed: %s", exc)
             ok = False
         if not ok:
-            await _safe_edit(query, "⚠️ ساخت فاکتور ممکن نشد؛ کمی بعد دوباره تلاش کن.")
+            await _safe_edit(
+            query,
+            "⚠️ ساخت فاکتور ممکن نشد؛ کمی بعد دوباره تلاش کن.",
+            reply_markup=InlineKeyboardMarkup(
+                [
+                    [InlineKeyboardButton("⭐ خرید اعتبار", callback_data="nav:economy")],
+                    back_row(),
+                ]
+            ),
+        )
     elif data.startswith(("approve:", "deny:")):
         if not is_admin(deps.settings, uid):
             await _safe_edit(query, "⛔ فقط مالک می‌تواند اکشن حساس را تأیید کند.", reply_markup=InlineKeyboardMarkup([back_row()]))
@@ -1321,7 +1455,9 @@ async def _on_callback(update, context):
         base_text = "⚠️ درخواست اکشن حساس"
         if getattr(query, "message", None) is not None and getattr(query.message, "text", None):
             base_text = query.message.text
-        await _safe_edit(query, f"{base_text}\n\n{suffix}")
+        await _safe_edit(
+            query, f"{base_text}\n\n{suffix}", reply_markup=InlineKeyboardMarkup([back_row()])
+        )
 
 
 async def _on_inline_query(update, context):
@@ -1335,7 +1471,7 @@ async def _on_pre_checkout(update, context):
 async def _on_successful_payment(update, context):
     deps = context.bot_data["deps"]
     text = await apply_successful_payment(deps, update.effective_user.id, update.message.successful_payment)
-    await update.message.reply_text(text)
+    await update.message.reply_text(text, reply_markup=_private_back_markup(update))
 
 
 async def _on_chosen_inline_result(update, context):

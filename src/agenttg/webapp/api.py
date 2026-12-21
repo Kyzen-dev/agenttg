@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 
 from agenttg.agent import Deps
 from agenttg.telegram.auth import is_admin, is_allowed
-from agenttg.telegram.handlers import on_model_set, on_settings_toggle, voice_mode_of
+from agenttg.telegram.handlers import on_model_set, on_settings_toggle, user_model_options, voice_mode_of
 from agenttg.telegram_actions.audit import AuditLog
 from agenttg.telegram_actions.server import actions_db_path
 from agenttg.usage import empty_summary
@@ -127,6 +127,7 @@ def create_webapp(deps: Deps) -> FastAPI:
             },
             "language": stored.get("language", "fa"),
             "briefing_enabled": stored.get("briefing_enabled", "on") != "off",
+            "model_spec": stored.get("model_spec", deps.settings.models.main),
             "is_admin": is_admin(deps.settings, uid),
         }
 
@@ -163,6 +164,11 @@ def create_webapp(deps: Deps) -> FastAPI:
             raw_b = payload["briefing_enabled"]
             enabled = raw_b if isinstance(raw_b, bool) else str(raw_b).strip().lower() not in ("off", "false", "0")
             fields["briefing_enabled"] = "on" if enabled else "off"
+        if payload.get("model_spec") is not None:
+            allowed_specs = {spec for spec, _ in user_model_options(deps.settings)}
+            if str(payload["model_spec"]) not in allowed_specs:
+                raise HTTPException(status_code=400, detail="مدل انتخاب‌شده در دسترس نیست")
+            fields["model_spec"] = str(payload["model_spec"])
         if payload.get("main_model") is not None:
             if not is_admin(deps.settings, user["id"]):
                 raise HTTPException(status_code=403, detail="⛔ فقط مالک می‌تواند مدل را تغییر دهد")

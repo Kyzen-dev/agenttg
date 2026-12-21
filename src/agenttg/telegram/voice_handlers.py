@@ -8,7 +8,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 from agenttg.agent import Deps
 from agenttg.telegram.handlers import on_text, voice_mode_of
-from agenttg.telegram.keyboards import chat_nav_keyboard
+from agenttg.telegram.keyboards import back_markup_for, chat_nav_keyboard
 from agenttg.voice.audio import wav_to_ogg
 from agenttg.voice.cilla import CillaVoiceClient, VoiceUnavailableError
 from agenttg.voice.spoken import prepare_spoken_text
@@ -92,7 +92,11 @@ async def on_voice(deps: Deps, chat_id: int, user_id: int, audio_path: Path | st
     if user_id not in deps.settings.bot.admin_ids:
         allowed, retry_after = deps.cost_limiter.check(user_id)
         if not allowed:
-            await bot.send_message(chat_id, f"⏳ سهمیهٔ صوت فعلاً پر است؛ حدود {retry_after} ثانیه بعد دوباره تلاش کن.")
+            await bot.send_message(
+            chat_id,
+            f"⏳ سهمیهٔ صوت فعلاً پر است؛ حدود {retry_after} ثانیه بعد دوباره تلاش کن.",
+            reply_markup=back_markup_for(chat_id),
+        )
             return
         if deps.credits is not None:
             if not await deps.credits.spend(user_id, 1, "stt"):
@@ -113,12 +117,20 @@ async def on_voice(deps: Deps, chat_id: int, user_id: int, audio_path: Path | st
         if charged:
             await deps.credits.add(user_id, 1, "refund:stt")
         logger.warning("cilla transcribe unavailable")
-        await bot.send_message(chat_id, "🎙 سرویس صوتی در دسترس نیست. لطفاً متن بنویسید یا کمی بعد تلاش کنید.")
+        await bot.send_message(
+            chat_id,
+            "🎙 سرویس صوتی در دسترس نیست. لطفاً متن بنویسید یا کمی بعد تلاش کنید.",
+            reply_markup=back_markup_for(chat_id),
+        )
         return
     if not transcript:
         if charged:
             await deps.credits.add(user_id, 1, "refund:stt")
-        await bot.send_message(chat_id, "🎙 متن ویس قابل تشخیص نبود. لطفاً واضح‌تر و نزدیک‌تر به میکروفون بگویید.")
+        await bot.send_message(
+            chat_id,
+            "🎙 متن ویس قابل تشخیص نبود. لطفاً واضح‌تر و نزدیک‌تر به میکروفون بگویید.",
+            reply_markup=back_markup_for(chat_id),
+        )
         return
 
     state = deps.user_state.setdefault(user_id, {})

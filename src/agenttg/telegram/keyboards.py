@@ -48,6 +48,52 @@ def back_row() -> list[InlineKeyboardButton]:
     return [InlineKeyboardButton("🏠 بازگشت", callback_data="nav:start")]
 
 
+def back_markup_for(chat_id: int) -> InlineKeyboardMarkup | None:
+    """دکمهٔ بازگشت استاندارد برای پیام‌های اطلاع‌رسانی؛ فقط در چت خصوصی."""
+    if chat_id and chat_id > 0:
+        return InlineKeyboardMarkup([back_row()])
+    return None
+
+
+# موضوع‌های آمادهٔ «تحقیق سریع»: (برچسب دکمه، پرامپت کامل)
+RESEARCH_PRESETS: list[tuple[str, str]] = [
+    ("📰 اخبار AI امروز", "آخرین اخبار هوش مصنوعی امروز را با منبع و لینک بگو؛ تیتر هر خبر را جدا بنویس."),
+    ("💱 ارز و طلای امروز", "قیمت لحظه‌ای دلار، یورو و طلای ۱۸ عیار در ایران امروز چقدر است؟ با منبع و واحد تومان بگو."),
+    ("₿ بیت‌کوین امروز", "قیمت امروز بیت‌کوین و وضعیت کلی بازار رمزارزها را با درصد تغییر ۲۴ ساعته و منبع بگو."),
+    ("🌍 اخبار روز ایران و جهان", "مهم‌ترین اخبار ایران و جهان امروز را در چند تیتر کوتاه با منبع بگو."),
+    ("🌤 هوای تهران امروز", "وضعیت هوای تهران امروز و فردا را بگو (دما، بارش و توصیهٔ کوتاه)."),
+    ("📱 فناوری و گجت‌های تازه", "تازه‌ترین اخبار فناوری و گجت‌های امروز را با منبع و لینک خلاصه کن."),
+]
+
+
+def research_keyboard(fast: bool = False) -> InlineKeyboardMarkup:
+    """دکمه‌های تحقیق سریع؛ در حالت سریع preset ها با مدل کمکی (ارزان و سریع) اجرا می‌شوند."""
+    rows: list[list[InlineKeyboardButton]] = []
+    mode = "f" if fast else "q"
+    for i in range(0, len(RESEARCH_PRESETS), 2):
+        row = []
+        for idx in range(i, min(i + 2, len(RESEARCH_PRESETS))):
+            label = RESEARCH_PRESETS[idx][0]
+            row.append(InlineKeyboardButton(label, callback_data=f"research:{mode}:{idx}"))
+        rows.append(row)
+    toggle = "⚡ حالت سریع: روشن ✓" if fast else "⚡ حالت سریع: خاموش"
+    rows.append([InlineKeyboardButton(toggle, callback_data="research:fast")])
+    rows.append(back_row())
+    return InlineKeyboardMarkup(rows)
+
+
+def model_picker_keyboard(options: list[tuple[str, str]], current_spec: str) -> InlineKeyboardMarkup:
+    """دکمه‌های انتخاب مدل شخصی؛ options از (spec, label) ساخته می‌شود."""
+    rows = []
+    for idx, (spec, label) in enumerate(options):
+        mark = "✓ " if spec == current_spec else ""
+        rows.append(
+            [InlineKeyboardButton(f"{mark}🤖 {label}", callback_data=f"model:set:{idx}")]
+        )
+    rows.append(back_row())
+    return InlineKeyboardMarkup(rows)
+
+
 def panel_keyboard(username: str | None = None) -> InlineKeyboardMarkup:
     """Safe keyboard for inline messages: web_app buttons are forbidden there."""
     url = f"https://t.me/{username}" if username else "https://t.me"
@@ -60,6 +106,7 @@ def settings_keyboard(
     language: str = "fa",
     briefing_enabled: bool = True,
     persona_label: str = "پیش‌فرض",
+    model_label: str = "پیش‌فرض",
 ) -> InlineKeyboardMarkup:
     lang_is_fa = (language or "fa").lower().startswith("fa")
     rows = [
@@ -81,6 +128,7 @@ def settings_keyboard(
         ],
     ]
     rows.append([InlineKeyboardButton(f"🎭 لحن دستیار: {persona_label}", callback_data="persona:next")])
+    rows.append([InlineKeyboardButton(f"🤖 مدل من: {model_label}", callback_data="model:pick")])
     rows.append([InlineKeyboardButton("📦 خروجی داده‌های من", callback_data="nav:export_send")])
     if is_admin:
         rows.append([InlineKeyboardButton("🤖 تغییر مدل", callback_data="nav:model")])

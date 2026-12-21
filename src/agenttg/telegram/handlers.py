@@ -13,6 +13,7 @@ from agenttg.config import ConfigError
 from agenttg.streaming import ResponseStreamer
 from agenttg.telegram.auth import is_admin
 from agenttg.telegram.keyboards import (
+    back_markup_for,
     chat_nav_keyboard,
     memory_keyboard,
     retry_keyboard,
@@ -57,6 +58,7 @@ HELP_TEXT = (
     "دوستانت را با /invite دعوت کن؛ هر دو طرف ۱ اعتبار هدیه می‌گیرید\n\n"
     "⚙️ تنظیمات و دادهٔ من\n"
     "/settings — حالت صوتی، زبان پاسخ و Briefing روزانه\n"
+    "/model — انتخاب مدل شخصی با دکمه (برای مالک: تغییر مدل سراسری هم با همین دستور، با ذکر مدل)\n"
     "/export — خروجی کامل داده‌های تو (فقط در چت خصوصی)\n\n"
     "📩 پشتیبانی: /support <متن پیام>\n"
     "📜 حقوقی: /terms و /privacy"
@@ -107,9 +109,66 @@ def voice_mode_of(deps: Deps, user_id: int) -> str:
     return deps.user_state.get(user_id, {}).get("voice_mode", deps.settings.voice.mode)
 
 
+_MODEL_LABELS = (
+    ("gpt-4o-mini", "سریع و متعادل ⚡"),
+    ("qwen3.7-flash", "اقتصادی و سریع 💎"),
+    ("gpt-6-luna", "قدرتمندتر 🔥"),
+    ("deepseek", "سریع (DeepSeek)"),
+    ("claude", "دقیق (Claude)"),
+    ("gemini", "چندرسانه‌ای (Gemini)"),
+)
+
+
+def model_label(spec: str) -> str:
+    low = (spec or "").lower()
+    for key, label in _MODEL_LABELS:
+        if key in low:
+            return label
+    return spec
+
+
+def user_model_options(settings) -> list[tuple[str, str]]:
+    """مدل‌های قابل انتخاب کاربر: مدل اصلی + زنجیرهٔ fallback تنظیمات سرور (بدون تکرار)."""
+    specs: list[str] = []
+    for spec in [settings.models.main, *settings.models.fallbacks]:
+        if spec and spec not in specs:
+            specs.append(spec)
+    return [(spec, model_label(spec)) for spec in specs]
+
+
+async def _graph_for_spec(deps: Deps, spec: str):
+    """گراف آماده برای یک مدل مشخص با کش روی Deps؛ در خطا گراف اصلی برمی‌گردد."""
+    from agenttg.models_registry import build_model_for_spec
+
+    cache = getattr(deps, "model_graphs", None)
+    if cache is None:
+        try:
+            deps.model_graphs = cache = {}
+        except Exception:
+            return deps.graph
+    if spec in cache:
+        return cache[spec]
+    lock = getattr(deps, "model_cache_lock", None) or deps.model_lock
+    async with lock:
+        if spec in cache:
+            return cache[spec]
+        try:
+            graph = await build_graph(
+                deps.settings,
+                deps.checkpointer,
+                deps.store,
+                model=build_model_for_spec(deps.settings, spec),
+            )
+        except Exception as exc:
+            logger.warning("model %s unavailable, falling back to main: %s", spec, exc)
+            return deps.graph
+        cache[spec] = graph
+        return graph
+
+
 async def on_text(
     deps: Deps, chat_id: int, user_id: int, text: str, bot, stream_text: bool = True,
-    content=None,
+    content=None, force_spec: str | None = None,
 ) -> str | None:
     stored: dict = {}
     if deps.settings_store is not None:
@@ -120,12 +179,20 @@ async def on_text(
                 state.setdefault(key, value)
     lock = deps.lock_for(chat_id)
     if lock.locked():
-        await bot.send_message(chat_id, "⏳ پاسخ پیام قبلی در حال آماده شدن است. لطفاً چند لحظه صبر کن.")
+        await bot.send_message(
+            chat_id,
+            "⏳ پاسخ پیام قبلی در حال آماده شدن است. لطفاً چند لحظه صبر کن.",
+            reply_markup=back_markup_for(chat_id),
+        )
         return None
     if not is_admin(deps.settings, user_id):
         allowed, retry_after = deps.rate_limiter.check(user_id)
         if not allowed:
-            await bot.send_message(chat_id, f"⏳ کمی آرام‌تر! لطفاً {retry_after} ثانیه بعد دوباره بفرست.")
+            await bot.send_message(
+                chat_id,
+                f"⏳ کمی آرام‌تر! لطفاً {retry_after} ثانیه بعد دوباره بفرست.",
+                reply_markup=back_markup_for(chat_id),
+            )
             return None
     async with lock:
         state = deps.user_state.setdefault(chat_id, {})
@@ -162,7 +229,14 @@ async def on_text(
             if content is not None
             else {"messages": [("user", text)]}
         )
-        active_graph = deps.vision_graph if (content is not None and deps.vision_graph is not None) else deps.graph
+        if content is not None and deps.vision_graph is not None:
+            active_graph = deps.vision_graph
+        elif force_spec:
+            active_graph = await _graph_for_spec(deps, force_spec)
+        elif stored.get("model_spec") and stored.get("model_spec") != deps.settings.models.main:
+            active_graph = await _graph_for_spec(deps, stored["model_spec"])
+        else:
+            active_graph = deps.graph
         final_text = ""
         in_tool_phase = False
         try:
@@ -358,8 +432,9 @@ def settings_text(
     language: str | None = None,
     briefing_enabled: bool | None = None,
     persona_tone: str | None = None,
+    model_spec: str | None = None,
 ) -> str:
-    if voice_mode is None and language is None and briefing_enabled is None and persona_tone is None:
+    if voice_mode is None and language is None and briefing_enabled is None and persona_tone is None and model_spec is None:
         return "⚙️ تنظیمات · خانه › تنظیمات\nمقدارها را با دکمه تغییر بده؛ ذخیره‌سازی فوری است."
     lines = ["⚙️ تنظیمات · خانه › تنظیمات", ""]
     if voice_mode is not None:
@@ -370,6 +445,8 @@ def settings_text(
         lines.append(f"🌅 Briefing روزانه: {'روشن ✓' if briefing_enabled else 'خاموش'}")
     if persona_tone is not None:
         lines.append(f"🎭 لحن دستیار: {persona_preset_label(persona_tone)}")
+    if model_spec is not None:
+        lines.append(f"🤖 مدل من: {model_label(model_spec)}")
     lines.append("\nمقدارها را با دکمه تغییر بده؛ ذخیره‌سازی فوری است.")
     return "\n".join(lines)
 
