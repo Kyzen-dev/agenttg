@@ -156,6 +156,7 @@ class Deps:
     settings_store: Any = None
     voice_assets: Any = None
     usage_store: Any = None
+    feedback: Any = None
     vision_graph: Any = None
     inline_inflight: int = 0
     model_lock: asyncio.Lock = field(default_factory=asyncio.Lock)

@@ -49,6 +49,7 @@ def admin_keyboard() -> InlineKeyboardMarkup:
                 InlineKeyboardButton("🚫 کاربران مسدود", callback_data="admin:blocked"),
                 InlineKeyboardButton("🗑 پاک‌سازی دادهٔ کاربر", callback_data="admin:wipe"),
             ],
+            [InlineKeyboardButton("📊 بازخورد کاربران", callback_data="admin:feedback")],
             back_row(),
         ]
     )
@@ -275,6 +276,27 @@ async def _wipe(deps: Deps, admin_id: int, body: str, aliases) -> str:
         f"موجودی صفر شد: {'بله' if counts['credits_zeroed'] else 'خیر'}\n"
         "توجه: گردش اعتبار (ledger) برای حسابداری نگه داشته می‌شود."
     )
+
+
+async def feedback_text(deps: Deps) -> str:
+    store = getattr(deps, "feedback", None)
+    if store is None:
+        return "📊 آمار بازخورد در این نصب فعال نیست."
+    stats = await store.stats()
+    lines = [
+        "📊 بازخورد کاربران به پاسخ‌ها:",
+        "",
+        f"👍 مفید: {_fa(stats['up'])}",
+        f"👎 نبود: {_fa(stats['down'])}",
+    ]
+    if stats["recent"]:
+        lines.append("\nآخرین بازخوردها:")
+        for row in stats["recent"]:
+            emoji = "👍" if row["positive"] else "👎"
+            lines.append(
+                f"{emoji} {_fa(row['user_id'])} · {time.strftime('%H:%M', time.localtime(row['ts']))}"
+            )
+    return "\n".join(lines)
 
 
 async def handle_admin_text(deps: Deps, bot, admin_id: int, chat_id: int, text: str, aliases=None) -> str | None:

@@ -16,6 +16,7 @@ DEFAULT_DB_NAMES = (
     "user_settings.db",
     "voice_assets.db",
     "usage.db",
+    "feedback.db",
 )
 
 

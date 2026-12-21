@@ -50,7 +50,8 @@ HELP_TEXT = (
     "👥 گروه‌ها\n"
     "منشن یا ریپلای کن؛ خلاصهٔ چت با /summary 24h (ادمین گروه یا مالک)\n\n"
     "⭐ اعتبار و خرید\n"
-    "موجودی و تراکنش‌ها با /balance؛ خرید آنی با Telegram Stars از /buy\n\n"
+    "موجودی و تراکنش‌ها با /balance؛ خرید آنی با Telegram Stars از /buy\n"
+    "دوستانت را با /invite دعوت کن؛ هر دو طرف ۱ اعتبار هدیه می‌گیرید\n\n"
     "⚙️ تنظیمات و دادهٔ من\n"
     "/settings — حالت صوتی، زبان پاسخ و Briefing روزانه\n"
     "/export — خروجی کامل داده‌های تو (فقط در چت خصوصی)\n\n"
@@ -126,6 +127,8 @@ async def on_text(
     async with lock:
         state = deps.user_state.setdefault(chat_id, {})
         state["stop"] = False
+        state["last_user_text"] = text
+        state["feedback_done"] = False
         streamer = ResponseStreamer(
             bot, chat_id,
             use_draft=bool(
@@ -267,12 +270,31 @@ async def on_model_set(deps: Deps, model_spec: str, user_id: int) -> str:
     return f"🤖 مدل به «{model_spec}» تغییر کرد (تا ری‌استارت بعدی)."
 
 
+# لحن‌های آمادهٔ دستیار (پرسونا)؛ مقدار tone مستقیم در system prompt کاربر استفاده می‌شود.
+PERSONA_PRESETS: list[tuple[str, str]] = [
+    ("رسمی و حرفه‌ای", "رسمی، دقیق و حرفه‌ای"),
+    ("صمیمی", "صمیمی و دوستانه"),
+    ("کوتاه و مستقیم", "کوتاه، مستقیم و بدون حاشیه"),
+    ("طنز ملایم", "خوش‌ذوق با طنز ملایم و محترمانه"),
+]
+
+
+def persona_preset_label(tone: str | None) -> str:
+    if not tone:
+        return "پیش‌فرض"
+    for label, value in PERSONA_PRESETS:
+        if tone == value:
+            return label
+    return "شخصی‌سازی‌شده"
+
+
 def settings_text(
     voice_mode: str | None = None,
     language: str | None = None,
     briefing_enabled: bool | None = None,
+    persona_tone: str | None = None,
 ) -> str:
-    if voice_mode is None and language is None and briefing_enabled is None:
+    if voice_mode is None and language is None and briefing_enabled is None and persona_tone is None:
         return "⚙️ تنظیمات · خانه › تنظیمات\nمقدارها را با دکمه تغییر بده؛ ذخیره‌سازی فوری است."
     lines = ["⚙️ تنظیمات · خانه › تنظیمات", ""]
     if voice_mode is not None:
@@ -281,6 +303,8 @@ def settings_text(
         lines.append(f"🌐 زبان پاسخ: {'فارسی' if str(language).lower().startswith('fa') else 'English'}")
     if briefing_enabled is not None:
         lines.append(f"🌅 Briefing روزانه: {'روشن ✓' if briefing_enabled else 'خاموش'}")
+    if persona_tone is not None:
+        lines.append(f"🎭 لحن دستیار: {persona_preset_label(persona_tone)}")
     lines.append("\nمقدارها را با دکمه تغییر بده؛ ذخیره‌سازی فوری است.")
     return "\n".join(lines)
 

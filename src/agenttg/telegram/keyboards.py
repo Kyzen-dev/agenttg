@@ -58,6 +58,7 @@ def settings_keyboard(
     is_admin: bool = False,
     language: str = "fa",
     briefing_enabled: bool = True,
+    persona_label: str = "پیش‌فرض",
 ) -> InlineKeyboardMarkup:
     lang_is_fa = (language or "fa").lower().startswith("fa")
     rows = [
@@ -78,6 +79,7 @@ def settings_keyboard(
             ),
         ],
     ]
+    rows.append([InlineKeyboardButton(f"🎭 لحن دستیار: {persona_label}", callback_data="persona:next")])
     rows.append([InlineKeyboardButton("📦 خروجی داده‌های من", callback_data="nav:export_send")])
     if is_admin:
         rows.append([InlineKeyboardButton("🤖 تغییر مدل", callback_data="nav:model")])
@@ -118,17 +120,37 @@ def retry_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(rows)
 
 
-def chat_nav_keyboard() -> InlineKeyboardMarkup:
-    """ناوبری ثابت زیر پاسخ نهایی چت: منوی اصلی و گفتگوی جدید، بدون نیاز به /start.
+def chat_nav_keyboard(include_feedback: bool = True) -> InlineKeyboardMarkup:
+    """ناوبری ثابت زیر پاسخ نهایی چت: منوی اصلی، گفتگوی جدید، پاسخ دوباره و بازخورد.
 
-    این دکمه‌ها پیام جدید می‌فرستند (نه ویرایش پاسخ) تا متن پاسخ حفظ شود.
+    دکمه‌های خانه/گفتگوی جدید پیام جدید می‌فرستند (نه ویرایش پاسخ) تا متن پاسخ حفظ شود.
     """
+    rows = [
+        [
+            InlineKeyboardButton("🏠 منوی اصلی", callback_data="nav:home_send"),
+            InlineKeyboardButton("🆕 گفتگوی جدید", callback_data="nav:new_send"),
+        ]
+    ]
+    if include_feedback:
+        rows.append(
+            [
+                InlineKeyboardButton("🔁 پاسخ دوباره", callback_data="regen:last"),
+                InlineKeyboardButton("👍", callback_data="fb:up"),
+                InlineKeyboardButton("👎", callback_data="fb:dn"),
+            ]
+        )
+    return InlineKeyboardMarkup(rows)
+
+
+def post_feedback_keyboard() -> InlineKeyboardMarkup:
+    """کیبورد جایگزین زیر پاسخ پس از ثبت بازخورد: پاسخ دوباره + ناوبری، بدون دکمه‌های رأی."""
     return InlineKeyboardMarkup(
         [
+            [InlineKeyboardButton("🔁 پاسخ دوباره", callback_data="regen:last")],
             [
                 InlineKeyboardButton("🏠 منوی اصلی", callback_data="nav:home_send"),
                 InlineKeyboardButton("🆕 گفتگوی جدید", callback_data="nav:new_send"),
-            ]
+            ],
         ]
     )
 

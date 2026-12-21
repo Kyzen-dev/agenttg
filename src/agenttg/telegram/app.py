@@ -32,7 +32,9 @@ from agenttg.telegram.admin_handlers import (
     panel_text,
     usage_text,
     users_text,
+    feedback_text,
 )
+from agenttg.telegram.link_handlers import extract_http_link, handle_link_summarize, on_link_detected
 from agenttg.telegram.auth import AuthMiddleware, is_admin
 from agenttg.telegram.document_handlers import on_docs, on_document, on_forgetdoc
 from agenttg.telegram.economy_handlers import (
@@ -68,6 +70,7 @@ from agenttg.telegram.inline_handlers import (
 from agenttg.telegram.keyboards import (
     back_row,
     panel_keyboard,
+    post_feedback_keyboard,
     settings_keyboard,
     start_keyboard,
     voice_choice_keyboard,
@@ -116,6 +119,7 @@ BASE_COMMANDS = [
     ("tts", "تبدیل متن به صدا"),
     ("buy", "خرید اعتبار"),
     ("balance", "موجودی اعتبار"),
+    ("invite", "دعوت دوستان"),
     ("settings", "تنظیمات"),
     ("image", "ساخت تصویر"),
     ("studio", "استودیوی تصویر"),
@@ -148,6 +152,7 @@ async def _prefs(deps, uid: int) -> dict:
         "voice_mode": state.get("voice_mode") or stored.get("voice_mode") or h.voice_mode_of(deps, uid),
         "language": state.get("language") or stored.get("language") or "fa",
         "briefing_enabled": briefing_raw != "off",
+        "persona_tone": state.get("persona_tone") or stored.get("persona_tone") or deps.settings.persona.tone,
     }
 
 
@@ -159,6 +164,7 @@ async def _settings_keyboard(deps, uid: int) -> InlineKeyboardMarkup:
         is_admin(deps.settings, uid),
         language=prefs["language"],
         briefing_enabled=prefs["briefing_enabled"],
+        persona_label=h.persona_preset_label(prefs["persona_tone"]),
     )
 
 
@@ -168,6 +174,7 @@ async def _settings_text(deps, uid: int) -> str:
         voice_mode=prefs["voice_mode"],
         language=prefs["language"],
         briefing_enabled=prefs["briefing_enabled"],
+        persona_tone=prefs["persona_tone"],
     )
 
 
@@ -221,8 +228,27 @@ async def _post_init(app: Application) -> None:
 
 async def _cmd_start(update, context):
     deps = context.bot_data["deps"]
+    uid = update.effective_user.id
+    referrer = 0
+    if context.args and context.args[0].startswith("ref_"):
+        try:
+            candidate = int(context.args[0][4:])
+        except ValueError:
+            candidate = 0
+        if candidate and candidate != uid:
+            referrer = candidate
     if deps.credits is not None:
-        await deps.credits.ensure_welcome(update.effective_user.id)
+        is_new = not await deps.credits.history(uid, 1)
+        await deps.credits.ensure_welcome(uid)
+        if is_new and referrer:
+            await deps.credits.add(referrer, 1, f"referral:{uid}")
+            await deps.credits.add(uid, 1, "referral_welcome")
+            try:
+                await context.bot.send_message(
+                    referrer, "🎁 یک کاربر جدید با لینک دعوت تو وارد شد و ۱ اعتبار هدیه گرفتی!"
+                )
+            except Exception:
+                pass
     if context.args and context.args[0].lower() == "buy":
         await _cmd_buy(update, context)
         return
@@ -240,6 +266,19 @@ async def _cmd_balance(update, context):
     await update.message.reply_text(
         await on_balance(deps, update.effective_user.id), reply_markup=buy_keyboard()
     )
+
+
+async def _cmd_invite(update, context):
+    uid = update.effective_user.id
+    username = getattr(context.bot, "username", None)
+    if username:
+        text = (
+            f"🔗 لینک دعوت اختصاصی تو:\nhttps://t.me/{username}?start=ref_{uid}\n\n"
+            "هر دوست جدیدی که با این لینک وارد شود، هم تو و هم او ۱ اعتبار هدیه می‌گیرید."
+        )
+    else:
+        text = "🔗 ساخت لینک دعوت ممکن نشد؛ چند لحظه بعد دوباره /invite بزن."
+    await update.message.reply_text(text, reply_markup=_private_back_markup(update))
 
 
 def _public_page(deps, name: str) -> str:
@@ -683,6 +722,10 @@ async def _on_text(update, context):
         if yt_link and len(text.replace(yt_link, "").strip()) <= 40:
             await on_youtube_link_detected(deps, context.bot, update.effective_chat.id, uid, text)
             return
+        link = extract_http_link(text)
+        if link and len(text.replace(link, "").strip()) <= 40:
+            await on_link_detected(deps, context.bot, update.effective_chat.id, uid, link)
+            return
     pending = await h.on_memory_text(deps, uid, text)
     if pending is not None:
         await message.reply_text(pending)
@@ -1049,6 +1092,39 @@ async def _on_callback(update, context):
         await query.edit_message_text(f"✅ صدای پیش‌فرض تو روی {filename} تنظیم شد.")
     elif data == "stop:gen":
         deps.user_state.setdefault(chat_id, {})["stop"] = True
+    elif data in ("fb:up", "fb:dn"):
+        state = deps.user_state.setdefault(chat_id, {})
+        if not state.get("feedback_done"):
+            state["feedback_done"] = True
+            store = getattr(deps, "feedback", None)
+            if store is not None:
+                try:
+                    await store.record(uid, chat_id, data == "fb:up")
+                except Exception as exc:
+                    logger.debug("feedback record failed: %s", exc)
+        try:
+            await query.edit_message_reply_markup(reply_markup=post_feedback_keyboard())
+        except Exception as exc:
+            logger.debug("feedback markup edit failed: %s", exc)
+    elif data == "regen:last":
+        last_text = deps.user_state.get(chat_id, {}).get("last_user_text")
+        if last_text:
+            await h.on_text(deps, chat_id, uid, last_text, context.bot)
+    elif data == "link:go":
+        await handle_link_summarize(deps, context.bot, chat_id, uid)
+    elif data == "persona:next":
+        prefs = await _prefs(deps, uid)
+        tones = [tone for _, tone in h.PERSONA_PRESETS]
+        current = prefs.get("persona_tone")
+        next_tone = tones[(tones.index(current) + 1) % len(tones)] if current in tones else tones[0]
+        deps.user_state.setdefault(uid, {})["persona_tone"] = next_tone
+        if deps.settings_store is not None:
+            await deps.settings_store.set(uid, persona_tone=next_tone)
+        await _safe_edit(
+            query,
+            await _settings_text(deps, uid),
+            reply_markup=await _settings_keyboard(deps, uid),
+        )
     elif data.startswith("admin:"):
         if not is_admin(deps.settings, uid):
             await _safe_edit(
@@ -1114,6 +1190,8 @@ async def _on_callback(update, context):
                 "🗑 پاک‌سازی دادهٔ کاربر\n\nآیدی عددی کاربر را بفرست؛ حافظه، اسناد، یادآورها، صداها و تنظیماتش حذف و موجودی‌اش صفر می‌شود:",
                 reply_markup=admin_sub_keyboard(),
             )
+        elif action == "feedback":
+            await _safe_edit(query, await feedback_text(deps), reply_markup=admin_sub_keyboard())
         else:
             await _safe_edit(query, await panel_text(deps), reply_markup=admin_keyboard())
     elif data.startswith("buy:"):
@@ -1205,6 +1283,7 @@ def build_application(settings: Settings, deps) -> Application:
     app.add_handler(CommandHandler("model", _cmd_model))
     app.add_handler(CommandHandler("buy", _cmd_buy))
     app.add_handler(CommandHandler("balance", _cmd_balance))
+    app.add_handler(CommandHandler("invite", _cmd_invite))
     app.add_handler(CommandHandler("terms", _cmd_terms))
     app.add_handler(CommandHandler("privacy", _cmd_privacy))
     app.add_handler(CommandHandler("alias", _cmd_alias))
