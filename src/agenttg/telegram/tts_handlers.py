@@ -82,7 +82,7 @@ async def on_tts(deps: Deps, user_id: int, chat_id: int, text: str, model: str, 
         )
         return
     charged = False
-    if user_id not in deps.settings.bot.admin_ids:
+    if not deps.settings.bot.unlimited and user_id not in deps.settings.bot.admin_ids:
         allowed, retry_after = deps.cost_limiter.check(user_id)
         if not allowed:
             await bot.send_message(

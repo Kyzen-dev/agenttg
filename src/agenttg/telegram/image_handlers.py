@@ -161,7 +161,7 @@ async def on_image_edit(deps: Deps, user_id: int, chat_id: int, image: bytes, pr
             chat_id, "🎨 تولید تصویر در این نسخه غیرفعال است.", reply_markup=_back_markup()
         )
         return
-    if user_id not in deps.settings.bot.admin_ids:
+    if not deps.settings.bot.unlimited and user_id not in deps.settings.bot.admin_ids:
         allowed, retry_after = deps.cost_limiter.check(user_id)
         if not allowed:
             await bot.send_message(
@@ -178,7 +178,11 @@ async def on_image_edit(deps: Deps, user_id: int, chat_id: int, image: bytes, pr
             )
             return
     studio = _studio(deps.user_state.setdefault(user_id, {}).get("studio", DEFAULT_STUDIO))
-    charged = user_id not in deps.settings.bot.admin_ids and deps.credits is not None
+    charged = (
+        not deps.settings.bot.unlimited
+        and user_id not in deps.settings.bot.admin_ids
+        and deps.credits is not None
+    )
     card = await ProgressCard.start(deps, user_id, chat_id, bot, "🖼 ویرایش عکس", "upload_photo")
     try:
         await card.stage("آمادهسازی عکس", 1)
@@ -255,7 +259,7 @@ async def on_image(
             chat_id, "🎨 تولید تصویر در این نسخه غیرفعال است.", reply_markup=_back_markup()
         )
         return
-    if user_id not in deps.settings.bot.admin_ids:
+    if not deps.settings.bot.unlimited and user_id not in deps.settings.bot.admin_ids:
         allowed, retry_after = deps.cost_limiter.check(user_id)
         if not allowed:
             await bot.send_message(
@@ -276,7 +280,11 @@ async def on_image(
     aspect = aspect if aspect in ASPECTS else "1:1"
     n = max(1, min(n, 4))
     card = await ProgressCard.start(deps, user_id, chat_id, bot, "🎬 ساخت تصویر سینمایی", "upload_photo")
-    charged = user_id not in deps.settings.bot.admin_ids and deps.credits is not None
+    charged = (
+        not deps.settings.bot.unlimited
+        and user_id not in deps.settings.bot.admin_ids
+        and deps.credits is not None
+    )
     try:
         if engineer:
             await card.stage("تقویت پرامپت", 1)

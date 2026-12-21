@@ -29,7 +29,11 @@ def image_tools(settings: Settings, *, client_factory=ImageClient) -> list[BaseT
             return "⚠️ ارسال تصویر در این جلسه ممکن نیست."
         credits = context.get("credits")
         charged = False
-        if user_id not in settings.bot.admin_ids and credits is not None:
+        if (
+            not settings.bot.unlimited
+            and user_id not in settings.bot.admin_ids
+            and credits is not None
+        ):
             if not await credits.spend(user_id, 1, "agent_image"):
                 return "⭐ اعتبار کافی نیست. با /buy اعتبار بخر یا /balance را ببین."
             charged = True

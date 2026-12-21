@@ -185,7 +185,7 @@ async def on_text(
             reply_markup=back_markup_for(chat_id),
         )
         return None
-    if not is_admin(deps.settings, user_id):
+    if not is_admin(deps.settings, user_id) and not deps.settings.bot.unlimited:
         allowed, retry_after = deps.rate_limiter.check(user_id)
         if not allowed:
             await bot.send_message(

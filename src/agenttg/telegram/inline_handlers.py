@@ -113,7 +113,7 @@ def _upload_article() -> InlineQueryResultArticle:
 async def on_inline_query(deps: Deps, query, bot) -> None:
     text = (query.query or "").strip()
     logger.info("inline query from %s: %s", query.from_user.id, text[:120])
-    if not is_admin(deps.settings, query.from_user.id):
+    if not is_admin(deps.settings, query.from_user.id) and not deps.settings.bot.unlimited:
         allowed, retry_after = deps.rate_limiter.check(query.from_user.id)
         if not allowed:
             await _answer(

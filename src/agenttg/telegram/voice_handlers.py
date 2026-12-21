@@ -89,7 +89,7 @@ def stt_result_keyboard() -> InlineKeyboardMarkup:
 
 async def on_voice(deps: Deps, chat_id: int, user_id: int, audio_path: Path | str, bot) -> None:
     charged = False
-    if user_id not in deps.settings.bot.admin_ids:
+    if not deps.settings.bot.unlimited and user_id not in deps.settings.bot.admin_ids:
         allowed, retry_after = deps.cost_limiter.check(user_id)
         if not allowed:
             await bot.send_message(

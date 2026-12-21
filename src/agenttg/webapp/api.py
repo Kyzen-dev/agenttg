@@ -211,7 +211,7 @@ def create_webapp(deps: Deps) -> FastAPI:
     @app.post("/api/webapp/tts")
     async def tts(payload: dict, user: dict = Depends(current_user)):
         charged = False
-        if not is_admin(deps.settings, user["id"]):
+        if not is_admin(deps.settings, user["id"]) and not deps.settings.bot.unlimited:
             allowed, retry_after = deps.rate_limiter.check(user["id"])
             if not allowed:
                 raise HTTPException(status_code=429, detail=f"لطفاً {retry_after} ثانیه بعد دوباره تلاش کنید")
@@ -232,7 +232,11 @@ def create_webapp(deps: Deps) -> FastAPI:
                 status_code=400,
                 detail="فقط متن فارسی پشتیبانی می‌شود؛ کلمات انگلیسی و ایموجی حذف می‌شوند",
             )
-        if not is_admin(deps.settings, user["id"]) and deps.credits is not None:
+        if (
+            not deps.settings.bot.unlimited
+            and not is_admin(deps.settings, user["id"])
+            and deps.credits is not None
+        ):
             if not await deps.credits.spend(user["id"], 1, "webapp_tts"):
                 raise HTTPException(status_code=402, detail="⭐ اعتبار کافی نیست؛ در ربات /buy را بزن.")
             charged = True

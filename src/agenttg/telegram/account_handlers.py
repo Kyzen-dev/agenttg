@@ -21,7 +21,7 @@ async def forward_support(deps: Deps, bot, user, text: str) -> str:
         return "📩 برای ارسال پیام به پشتیبانی بنویس: /support <متن پیام>"
     if len(message) > _SUPPORT_MAX_CHARS:
         message = message[:_SUPPORT_MAX_CHARS] + "…"
-    if not is_admin(deps.settings, user.id):
+    if not is_admin(deps.settings, user.id) and not deps.settings.bot.unlimited:
         allowed, retry_after = deps.rate_limiter.check(user.id)
         if not allowed:
             return f"⏳ کمی آرام‌تر! حدود {retry_after} ثانیه بعد دوباره پیام پشتیبانی بفرست."

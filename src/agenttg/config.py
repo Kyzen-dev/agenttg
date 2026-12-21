@@ -48,6 +48,8 @@ class BotSettings(BaseModel):
     public: bool = False
     polling: bool = True
     stream_draft: bool = False
+    # فاز تست تیم فنی: وقتی true است هیچ سقف نرخی/سهمیه‌ای/اعتباری اعمال نمی‌شود (مرزهای امنیتی سر جایشان‌اند)
+    unlimited: bool = False
 
 
 class ModelsSettings(BaseModel):

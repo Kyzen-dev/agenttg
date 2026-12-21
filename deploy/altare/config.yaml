@@ -7,6 +7,7 @@ bot:
   allowed_user_ids: []
   polling: true
   stream_draft: true
+  unlimited: true  # فاز تست تیم فنی: بدون سقف نرخ، سهمیه و کسر اعتبار (مرزهای امنیتی فعال‌اند)
 
 models:
   main: 1xai:gpt-4o-mini

@@ -715,7 +715,7 @@ async def _on_document(update, context):
         return
     allowed = True
     retry_after = 0
-    if update.effective_user.id not in deps.settings.bot.admin_ids:
+    if not deps.settings.bot.unlimited and update.effective_user.id not in deps.settings.bot.admin_ids:
         allowed, retry_after = deps.cost_limiter.check(update.effective_user.id)
     if not allowed:
         await update.message.reply_text(
