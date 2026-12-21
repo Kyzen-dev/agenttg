@@ -9,6 +9,7 @@ from uuid import uuid4
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 from agenttg.agent import Deps
+from agenttg.telegram.keyboards import back_row
 
 logger = logging.getLogger(__name__)
 
@@ -114,6 +115,8 @@ class ProgressCard:
         self._stop_action()
         if self._msg is None:
             return
+        if reply_markup is None:
+            reply_markup = InlineKeyboardMarkup([back_row()])
         elapsed = int(time.monotonic() - self._start)
         try:
             await self.bot.edit_message_text(
@@ -130,7 +133,7 @@ class ProgressCard:
         await self.finish(f"✅ {text} — انجام شد", reply_markup)
 
     async def failed(self, text: str) -> None:
-        await self.finish(f"⚠️ {text}", self._keyboard())
+        await self.finish(f"⚠️ {text}")
 
     def _stop_action(self) -> None:
         for task in (self._action_task, self._ticker_task):

@@ -39,7 +39,7 @@ async def test_balance_and_buy_text(settings, tmp_path):
     assert "اعتبار" in text
     buy_text, markup = await on_buy(deps, 111)
     assert "Stars" in buy_text
-    assert len(markup.inline_keyboard) == len(PACKAGES)
+    assert len(markup.inline_keyboard) == len(PACKAGES) + 1  # بسته‌ها + دکمهٔ بازگشت
 
 
 async def test_invoice_and_precheckout(settings, tmp_path):

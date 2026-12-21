@@ -8,6 +8,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 from agenttg.agent import Deps
 from agenttg.telegram.handlers import on_text, voice_mode_of
+from agenttg.telegram.keyboards import chat_nav_keyboard
 from agenttg.voice.audio import wav_to_ogg
 from agenttg.voice.cilla import CillaVoiceClient, VoiceUnavailableError
 from agenttg.voice.spoken import prepare_spoken_text
@@ -56,10 +57,11 @@ async def send_voice_reply(deps: Deps, chat_id: int, user_id: int, final_text: s
         except Exception as exc:
             logger.debug("voice reply archive skipped: %s", exc)
     ogg = await wav_to_ogg(wav)
+    nav_markup = chat_nav_keyboard() if chat_id > 0 else None
     if ogg is not None:
-        await bot.send_voice(chat_id, ogg, caption=final_text[:200])
+        await bot.send_voice(chat_id, ogg, caption=final_text[:200], reply_markup=nav_markup)
     else:
-        await bot.send_audio(chat_id, wav, caption=final_text[:200])
+        await bot.send_audio(chat_id, wav, caption=final_text[:200], reply_markup=nav_markup)
     return True
 
 

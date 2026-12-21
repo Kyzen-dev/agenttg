@@ -12,6 +12,7 @@ from agenttg.config import ConfigError
 from agenttg.streaming import ResponseStreamer
 from agenttg.telegram.auth import is_admin
 from agenttg.telegram.keyboards import (
+    chat_nav_keyboard,
     memory_keyboard,
     retry_keyboard,
     start_keyboard,
@@ -150,7 +151,8 @@ async def on_text(
                 payload, config=config, context=context, stream_mode="messages"
             ):
                 if state.get("stop"):
-                    await streamer.cancel()
+                    nav_markup = chat_nav_keyboard() if chat_id > 0 else None
+                    await streamer.cancel(reply_markup=nav_markup)
                     return None
                 node = meta.get("langgraph_node")
                 if node == "tools":
@@ -174,7 +176,8 @@ async def on_text(
                 graph_state = await active_graph.aget_state(config)
                 final_text = graph_state.values["messages"][-1].content
             if stream_text:
-                await streamer.finish(final_text)
+                nav_markup = chat_nav_keyboard() if chat_id > 0 else None
+                await streamer.finish(final_text, reply_markup=nav_markup)
             state.pop("last_failed_text", None)
             return final_text
         except Exception:

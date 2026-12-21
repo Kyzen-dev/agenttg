@@ -8,6 +8,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from agenttg.agent import Deps
 from agenttg.images.client import ImageClient, ImageError
 from agenttg.images.prompt_engineering import engineer_image_prompt
+from agenttg.telegram.keyboards import back_row
 from agenttg.telegram.progress import ProgressCard
 
 GENRES = ["cinematic", "anime", "product", "minimal"]
@@ -126,27 +127,55 @@ async def on_image_edit_request(deps: Deps, user_id: int, bot) -> None:
     deps.user_state.setdefault(user_id, {})["awaiting_image_edit"] = True
 
 
+def _back_markup() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([back_row()])
+
+
+def _credit_markup() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton("⭐ خرید اعتبار", callback_data="nav:economy")],
+            back_row(),
+        ]
+    )
+
+
 def _result_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
-        [[InlineKeyboardButton("🔁 دوباره", callback_data="istudio:generate"), InlineKeyboardButton("🎛 استودیو", callback_data="studio:open")]]
+        [
+            [InlineKeyboardButton("🔁 دوباره", callback_data="istudio:generate"), InlineKeyboardButton("🎛 استودیو", callback_data="studio:open")],
+            back_row(),
+        ]
     )
 
 
 async def on_image_edit(deps: Deps, user_id: int, chat_id: int, image: bytes, prompt: str, bot) -> None:
     prompt = (prompt or "").strip()
     if not prompt:
-        await bot.send_message(chat_id, "🖼 عکست را همراه با یک جمله بفرست تا بدانم چطور ویرایش کنم.")
+        await bot.send_message(
+            chat_id, "🖼 عکست را همراه با یک جمله بفرست تا بدانم چطور ویرایش کنم.", reply_markup=_back_markup()
+        )
         return
     if not deps.settings.tools.image_enabled:
-        await bot.send_message(chat_id, "🎨 تولید تصویر در این نسخه غیرفعال است.")
+        await bot.send_message(
+            chat_id, "🎨 تولید تصویر در این نسخه غیرفعال است.", reply_markup=_back_markup()
+        )
         return
     if user_id not in deps.settings.bot.admin_ids:
         allowed, retry_after = deps.cost_limiter.check(user_id)
         if not allowed:
-            await bot.send_message(chat_id, f"⏳ سهمیهٔ تصویر فعلاً پر است؛ حدود {retry_after} ثانیه بعد دوباره تلاش کن.")
+            await bot.send_message(
+                chat_id,
+                f"⏳ سهمیهٔ تصویر فعلاً پر است؛ حدود {retry_after} ثانیه بعد دوباره تلاش کن.",
+                reply_markup=_back_markup(),
+            )
             return
         if deps.credits is not None and not await deps.credits.spend(user_id, 1, "image_edit"):
-            await bot.send_message(chat_id, "⭐ اعتبار کافی نیست. با /buy اعتبار بخر یا /balance را ببین.")
+            await bot.send_message(
+                chat_id,
+                "⭐ اعتبار کافی نیست. با /buy اعتبار بخر یا /balance را ببین.",
+                reply_markup=_credit_markup(),
+            )
             return
     studio = _studio(deps.user_state.setdefault(user_id, {}).get("studio", DEFAULT_STUDIO))
     charged = user_id not in deps.settings.bot.admin_ids and deps.credits is not None
@@ -219,18 +248,28 @@ async def on_image(
 ) -> None:
     prompt = (prompt or "").strip()
     if not prompt:
-        await bot.send_message(chat_id, "🎬 توصیف تصویر را بفرست تا بسازم.")
+        await bot.send_message(chat_id, "🎬 توصیف تصویر را بفرست تا بسازم.", reply_markup=_back_markup())
         return
     if not deps.settings.tools.image_enabled:
-        await bot.send_message(chat_id, "🎨 تولید تصویر در این نسخه غیرفعال است.")
+        await bot.send_message(
+            chat_id, "🎨 تولید تصویر در این نسخه غیرفعال است.", reply_markup=_back_markup()
+        )
         return
     if user_id not in deps.settings.bot.admin_ids:
         allowed, retry_after = deps.cost_limiter.check(user_id)
         if not allowed:
-            await bot.send_message(chat_id, f"⏳ سهمیهٔ تصویر فعلاً پر است؛ حدود {retry_after} ثانیه بعد دوباره تلاش کن.")
+            await bot.send_message(
+                chat_id,
+                f"⏳ سهمیهٔ تصویر فعلاً پر است؛ حدود {retry_after} ثانیه بعد دوباره تلاش کن.",
+                reply_markup=_back_markup(),
+            )
             return
         if deps.credits is not None and not await deps.credits.spend(user_id, 1, "image"):
-            await bot.send_message(chat_id, "⭐ اعتبار کافی نیست. با /buy اعتبار بخر یا /balance را ببین.")
+            await bot.send_message(
+                chat_id,
+                "⭐ اعتبار کافی نیست. با /buy اعتبار بخر یا /balance را ببین.",
+                reply_markup=_credit_markup(),
+            )
             return
     genre = genre if genre in GENRES else "cinematic"
     light = light if light in LIGHTS else "golden"

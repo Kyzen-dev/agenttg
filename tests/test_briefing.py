@@ -69,7 +69,7 @@ async def test_send_briefing_to_user(settings, tmp_path):
         def __init__(self):
             self.sent = []
 
-        async def send_message(self, chat_id, text):
+        async def send_message(self, chat_id, text, **kwargs):
             self.sent.append((chat_id, text))
 
     bot = Bot()

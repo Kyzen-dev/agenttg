@@ -6,6 +6,7 @@ import logging
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 from agenttg.agent import Deps
+from agenttg.telegram.keyboards import back_row
 from agenttg.telegram.progress import ProgressCard
 from agenttg.voice.audio import wav_to_ogg
 from agenttg.voice.cilla import CillaVoiceClient, VoiceUnavailableError
@@ -92,7 +93,10 @@ async def on_tts(deps: Deps, user_id: int, chat_id: int, text: str, model: str, 
                     chat_id,
                     "⭐ اعتبار کافی نیست. با /buy اعتبار بخر یا /balance را ببین.",
                     reply_markup=InlineKeyboardMarkup(
-                        [[InlineKeyboardButton("⭐ خرید اعتبار", callback_data="nav:economy")]]
+                        [
+                            [InlineKeyboardButton("⭐ خرید اعتبار", callback_data="nav:economy")],
+                            back_row(),
+                        ]
                     ),
                 )
                 return

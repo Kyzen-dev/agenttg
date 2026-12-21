@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import aiosqlite
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 logger = logging.getLogger(__name__)
 
@@ -131,6 +132,9 @@ class ReminderScheduler:
                 await self._bot.send_message(
                     reminder.chat_id,
                     f"⏰ یادآوری: {reminder.text}",
+                    reply_markup=InlineKeyboardMarkup(
+                        [[InlineKeyboardButton("◀ بازگشت", callback_data="nav:start")]]
+                    ),
                 )
                 await self._store.mark_fired(reminder)
                 sent += 1

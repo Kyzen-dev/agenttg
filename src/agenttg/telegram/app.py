@@ -28,6 +28,7 @@ from agenttg.telegram.document_handlers import on_docs, on_document, on_forgetdo
 from agenttg.telegram.economy_handlers import (
     answer_pre_checkout,
     apply_successful_payment,
+    buy_keyboard,
     on_balance,
     on_buy,
     send_package_invoice,
@@ -143,6 +144,14 @@ async def _settings_keyboard(deps, uid: int) -> InlineKeyboardMarkup:
     )
 
 
+def _private_back_markup(update) -> InlineKeyboardMarkup | None:
+    """دکمهٔ بازگشت فقط در چت خصوصی (در گروه منوی شروع بی‌معناست)."""
+    chat = getattr(update, "effective_chat", None)
+    if chat is not None and getattr(chat, "type", None) == "private":
+        return InlineKeyboardMarkup([back_row()])
+    return None
+
+
 async def _post_init(app: Application) -> None:
     if app.bot_data.get("_runtime_ready"):
         return
@@ -201,7 +210,9 @@ async def _cmd_buy(update, context):
 
 async def _cmd_balance(update, context):
     deps = context.bot_data["deps"]
-    await update.message.reply_text(await on_balance(deps, update.effective_user.id))
+    await update.message.reply_text(
+        await on_balance(deps, update.effective_user.id), reply_markup=buy_keyboard()
+    )
 
 
 def _public_page(deps, name: str) -> str:
@@ -214,7 +225,7 @@ async def _cmd_terms(update, context):
     text = h.TERMS_TEXT
     if deps.settings.webapp.enabled:
         text += f"\n\nنسخهٔ وب: {_public_page(deps, 'terms')}"
-    await update.message.reply_text(text)
+    await update.message.reply_text(text, reply_markup=_private_back_markup(update))
 
 
 async def _cmd_privacy(update, context):
@@ -222,7 +233,7 @@ async def _cmd_privacy(update, context):
     text = h.PRIVACY_TEXT
     if deps.settings.webapp.enabled:
         text += f"\n\nنسخهٔ وب: {_public_page(deps, 'privacy')}"
-    await update.message.reply_text(text)
+    await update.message.reply_text(text, reply_markup=_private_back_markup(update))
 
 
 async def _cmd_support(update, context):
@@ -230,7 +241,7 @@ async def _cmd_support(update, context):
     text = await forward_support(
         deps, context.bot, update.effective_user, " ".join(context.args or [])
     )
-    await update.message.reply_text(text)
+    await update.message.reply_text(text, reply_markup=_private_back_markup(update))
 
 
 async def _cmd_export(update, context):
@@ -288,7 +299,7 @@ async def _cmd_alias(update, context):
 async def _cmd_new(update, context):
     deps = context.bot_data["deps"]
     text = await h.on_new(deps, update.effective_chat.id)
-    await update.message.reply_text(text)
+    await update.message.reply_text(text, reply_markup=_start_kb(deps))
 
 
 async def _cmd_stop(update, context):
@@ -311,7 +322,8 @@ async def _cmd_summary(update, context):
     chat = update.effective_chat
     if chat.type == "private":
         await update.message.reply_text(
-            "📋 دستور /summary فقط در گروه‌ها کار می‌کند؛ آن را در گروه بزن تا پیام‌های ثبت‌شده را خلاصه کنم."
+            "📋 دستور /summary فقط در گروه‌ها کار می‌کند؛ آن را در گروه بزن تا پیام‌های ثبت‌شده را خلاصه کنم.",
+            reply_markup=_private_back_markup(update),
         )
         return
     deps = context.bot_data["deps"]
@@ -374,6 +386,7 @@ async def _cmd_voices(update, context):
         [InlineKeyboardButton(f"🎙 {label}", callback_data=f"set_voice_name:{filename}")]
         for filename, label in VOICES
     ]
+    buttons.append(back_row())
     await update.message.reply_text("صدای پیش‌فرض را انتخاب کن:", reply_markup=InlineKeyboardMarkup(buttons))
 
 
@@ -402,8 +415,8 @@ async def _cmd_studio(update, context):
 
 async def _cmd_docs(update, context):
     deps = context.bot_data["deps"]
-    text, _ = await on_docs(deps, update.effective_user.id)
-    await update.message.reply_text(text)
+    text, markup = await on_docs(deps, update.effective_user.id)
+    await update.message.reply_text(text, reply_markup=markup)
 
 
 async def _cmd_forgetdoc(update, context):
@@ -551,12 +564,16 @@ async def _cmd_voice(update, context):
     if not context.args:
         mode = h.voice_mode_of(deps, uid)
         await update.message.reply_text(
-            f"🎙 حالت فعلی: {mode}\nبرای تغییر: /voice off (فقط متن) · /voice auto (ویس↔صدا) · /voice on (همیشه صوتی)"
+            f"🎙 حالت فعلی: {mode}\nبرای تغییر: /voice off (فقط متن) · /voice auto (ویس↔صدا) · /voice on (همیشه صوتی)",
+            reply_markup=await _settings_keyboard(deps, uid),
         )
         return
     ok = await h.on_settings_toggle(deps, context.args[0], uid)
     if ok:
-        await update.message.reply_text(f"🎙 حالت پاسخ صوتی روی «{context.args[0]}» تنظیم شد.")
+        await update.message.reply_text(
+            f"🎙 حالت پاسخ صوتی روی «{context.args[0]}» تنظیم شد.",
+            reply_markup=await _settings_keyboard(deps, uid),
+        )
     else:
         await update.message.reply_text("حالت نامعتبر — یکی از off / on / auto را بفرست.")
 
@@ -683,6 +700,24 @@ async def _on_callback(update, context):
             )
         else:
             await _safe_edit(query, h.START_TEXT, reply_markup=_start_kb(deps))
+    elif data == "nav:home_send":
+        # پیام جدید بفرست تا متن پاسخ اصلی حفظ شود و کاربر برای برگشت گم نشود
+        if chat_id > 0:
+            await context.bot.send_message(chat_id, h.START_TEXT, reply_markup=_start_kb(deps))
+        else:
+            await context.bot.send_message(
+                chat_id,
+                h.START_TEXT,
+                reply_markup=panel_keyboard(getattr(context.bot, "username", None)),
+            )
+    elif data == "nav:new_send":
+        text = await h.on_new(deps, chat_id)
+        markup = (
+            _start_kb(deps)
+            if chat_id > 0
+            else panel_keyboard(getattr(context.bot, "username", None))
+        )
+        await context.bot.send_message(chat_id, text, reply_markup=markup)
     elif data == "yt:new":
         deps.user_state.setdefault(uid, {})["awaiting_youtube"] = True
         await _safe_edit(
@@ -714,7 +749,12 @@ async def _on_callback(update, context):
             "💬 فقط پیامت را بفرست — همین‌جا مستقیم به هوش مصنوعی می‌رسد.\n"
             "مثلاً: «آخرین خبرهای AI رو با منبع بگو» یا «یادت باشه قهوه دوست دارم».\n"
             "برای شروع صوتی، یک ویس کوتاه بفرست.",
-            reply_markup=InlineKeyboardMarkup([back_row()]),
+            reply_markup=InlineKeyboardMarkup(
+                [
+                    [InlineKeyboardButton("🆕 گفتگوی جدید", callback_data="nav:new_send")],
+                    back_row(),
+                ]
+            ),
         )
     elif data == "nav:research":
         await _safe_edit(
@@ -818,11 +858,10 @@ async def _on_callback(update, context):
     elif data == "nav:economy":
         text, markup = await on_buy(deps, uid)
         balance = await deps.credits.balance(uid) if deps.credits is not None else 0
-        buy_markup = InlineKeyboardMarkup([*markup.inline_keyboard, back_row()])
         await _safe_edit(
             query,
             f"{text}\n\n⭐ موجودی فعلی: {balance} اعتبار",
-            reply_markup=buy_markup,
+            reply_markup=markup,
         )
     elif data == "nav:settings":
         await _safe_edit(query,

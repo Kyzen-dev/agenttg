@@ -109,7 +109,24 @@ def voice_choice_keyboard() -> InlineKeyboardMarkup:
 
 
 def retry_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup([[InlineKeyboardButton("🔁 تلاش مجدد", callback_data="retry:last")]])
+    rows = [[InlineKeyboardButton("🔁 تلاش مجدد", callback_data="retry:last")]]
+    rows.append(back_row())
+    return InlineKeyboardMarkup(rows)
+
+
+def chat_nav_keyboard() -> InlineKeyboardMarkup:
+    """ناوبری ثابت زیر پاسخ نهایی چت: منوی اصلی و گفتگوی جدید، بدون نیاز به /start.
+
+    این دکمه‌ها پیام جدید می‌فرستند (نه ویرایش پاسخ) تا متن پاسخ حفظ شود.
+    """
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("🏠 منوی اصلی", callback_data="nav:home_send"),
+                InlineKeyboardButton("🆕 گفتگوی جدید", callback_data="nav:new_send"),
+            ]
+        ]
+    )
 
 
 def stop_keyboard() -> InlineKeyboardMarkup:

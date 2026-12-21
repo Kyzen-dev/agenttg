@@ -83,6 +83,7 @@ def youtube_teaser_keyboard(video_id: str) -> InlineKeyboardMarkup:
                     "🔗 باز کردن ویدیو", url=f"https://www.youtube.com/watch?v={video_id}"
                 )
             ],
+            [InlineKeyboardButton("◀ بازگشت", callback_data="nav:start")],
         ]
     )
 

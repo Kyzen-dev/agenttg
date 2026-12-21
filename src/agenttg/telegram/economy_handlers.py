@@ -5,6 +5,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, LabeledPrice
 
 from agenttg.agent import Deps
 from agenttg.economy import PACKAGES
+from agenttg.telegram.keyboards import back_row
 
 
 def buy_keyboard() -> InlineKeyboardMarkup:
@@ -12,6 +13,7 @@ def buy_keyboard() -> InlineKeyboardMarkup:
         [InlineKeyboardButton(f"{pkg['title']} · {pkg['stars']} ⭐", callback_data=f"buy:{key}")]
         for key, pkg in PACKAGES.items()
     ]
+    rows.append(back_row())
     return InlineKeyboardMarkup(rows)
 
 

@@ -260,16 +260,18 @@ class ResponseStreamer:
                 )
         return messages
 
-    async def cancel(self) -> None:
+    async def cancel(self, reply_markup=None) -> None:
         if self._draft_active:
             self._draft_active = False
             try:
-                await self._bot.send_message(self._chat_id, "⛔ لغو شد", parse_mode="HTML")
+                await self._bot.send_message(
+                    self._chat_id, "⛔ لغو شد", parse_mode="HTML", reply_markup=reply_markup
+                )
             except TelegramError as exc:
                 logger.debug("cancel send failed: %s", exc)
             return
         if self._msg is not None:
             try:
-                await self._edit("⛔ لغو شد")
+                await self._edit("⛔ لغو شد", reply_markup)
             except TelegramError as exc:
                 logger.debug("cancel edit failed: %s", exc)

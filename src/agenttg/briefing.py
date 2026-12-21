@@ -7,8 +7,10 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import jdatetime
+from telegram import InlineKeyboardMarkup
 
 from agenttg.agent import Deps
+from agenttg.telegram.keyboards import back_row
 from agenttg.tools.web_search import web_search_tool
 
 logger = logging.getLogger(__name__)
@@ -46,7 +48,7 @@ async def build_briefing(deps: Deps, user_id: int) -> str:
 async def send_briefing(deps: Deps, user_id: int, bot) -> bool:
     try:
         text = await build_briefing(deps, user_id)
-        await bot.send_message(user_id, text)
+        await bot.send_message(user_id, text, reply_markup=InlineKeyboardMarkup([back_row()]))
         return True
     except Exception as exc:
         logger.warning("briefing send failed for %s: %s", user_id, exc)
