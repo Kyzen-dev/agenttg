@@ -56,3 +56,13 @@ class FeedbackStore:
                 {"user_id": r[0], "positive": bool(r[1]), "ts": r[2]} for r in recent_rows
             ],
         }
+
+    async def user_counts(self, user_id: int, days: int = 7) -> dict:
+        since = time.time() - days * 86400
+        async with aiosqlite.connect(self._db) as db:
+            async with db.execute(
+                "SELECT positive, COUNT(*) FROM feedback WHERE user_id=? AND ts>=? GROUP BY positive",
+                (int(user_id), since),
+            ) as cur:
+                counts = dict(await cur.fetchall())
+        return {"up": int(counts.get(1, 0)), "down": int(counts.get(0, 0))}

@@ -124,15 +124,28 @@ class MessageJournal:
         ]
 
     async def stats_24h(self, chat_id: int) -> dict:
-        since = time.time() - 86400
+        return await self.stats(chat_id, days=1)
+
+    async def stats(self, chat_id: int, days: int = 7) -> dict:
+        """آمار بازه‌ای گروه: کل پیام‌ها، شرکت‌کنندگان، فعال‌ترین‌ها و شمارش رسانه‌ها."""
+        since = time.time() - days * 86400
         async with aiosqlite.connect(self._db) as db:
             async with db.execute(
-                "SELECT user_name, COUNT(*) FROM messages WHERE chat_id=? AND ts>=? GROUP BY user_name ORDER BY COUNT(*) DESC",
+                "SELECT user_name, COUNT(*) FROM messages WHERE chat_id=? AND ts>=? "
+                "GROUP BY user_name ORDER BY COUNT(*) DESC",
                 (chat_id, since),
             ) as cur:
-                rows = await cur.fetchall()
+                user_rows = await cur.fetchall()
+            async with db.execute(
+                "SELECT kind, COUNT(*) FROM messages WHERE chat_id=? AND ts>=? AND kind!='text' "
+                "GROUP BY kind ORDER BY COUNT(*) DESC",
+                (chat_id, since),
+            ) as cur:
+                media_rows = await cur.fetchall()
         return {
-            "count": sum(r[1] for r in rows),
-            "unique_users": len(rows),
-            "top_users": [(r[0], r[1]) for r in rows],
+            "days": days,
+            "count": sum(r[1] for r in user_rows),
+            "unique_users": len(user_rows),
+            "top_users": [(r[0], r[1]) for r in user_rows],
+            "media": {r[0]: r[1] for r in media_rows},
         }

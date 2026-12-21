@@ -39,6 +39,7 @@ def start_keyboard(public_url: str | None = None) -> InlineKeyboardMarkup:
                 InlineKeyboardButton("⭐ اعتبار", callback_data="nav:economy"),
             ],
             [first, InlineKeyboardButton("❓ راهنما", callback_data="nav:help")],
+            [InlineKeyboardButton("📊 هفتهٔ من", callback_data="nav:weekly")],
         ]
     )
 

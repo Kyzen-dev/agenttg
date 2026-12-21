@@ -110,6 +110,7 @@ BASE_COMMANDS = [
     ("new", "گفتگوی جدید"),
     ("youtube", "خلاصهٔ یوتیوب"),
     ("summary", "خلاصهٔ چت گروه"),
+    ("groupreport", "گزارش ۷ روز گروه"),
     ("stop", "توقف پاسخ"),
     ("memory", "حافظهٔ من"),
     ("reminders", "یادآورهای من"),
@@ -120,6 +121,7 @@ BASE_COMMANDS = [
     ("buy", "خرید اعتبار"),
     ("balance", "موجودی اعتبار"),
     ("invite", "دعوت دوستان"),
+    ("weekly", "هفتهٔ من"),
     ("settings", "تنظیمات"),
     ("image", "ساخت تصویر"),
     ("studio", "استودیوی تصویر"),
@@ -279,6 +281,101 @@ async def _cmd_invite(update, context):
     else:
         text = "🔗 ساخت لینک دعوت ممکن نشد؛ چند لحظه بعد دوباره /invite بزن."
     await update.message.reply_text(text, reply_markup=_private_back_markup(update))
+
+
+async def _cmd_weekly(update, context):
+    deps = context.bot_data["deps"]
+    await update.message.reply_text(
+        await h.on_weekly(deps, update.effective_user.id),
+        reply_markup=_private_back_markup(update),
+    )
+
+
+async def _cmd_groupreport(update, context):
+    chat = update.effective_chat
+    if chat.type == "private":
+        await update.message.reply_text(
+            "📊 گزارش گروه فقط داخل خود گروه کار می‌کند؛ آن را در گروه بزن.",
+            reply_markup=_private_back_markup(update),
+        )
+        return
+    deps = context.bot_data["deps"]
+    uid = update.effective_user.id
+    if not is_admin(deps.settings, uid):
+        allowed = False
+        try:
+            member = await context.bot.get_chat_member(chat.id, uid)
+            status = getattr(member, "status", "")
+            status_value = str(getattr(status, "value", status)).lower()
+            allowed = status_value in ("administrator", "creator")
+        except Exception:
+            allowed = False
+        if not allowed:
+            await update.message.reply_text(
+                "⛔ فقط ادمین‌های همین گروه یا مالک ربات می‌توانند گزارش گروه را بگیرند."
+            )
+            return
+    journal = context.bot_data.get("journal")
+    if journal is None or not hasattr(journal, "stats"):
+        await update.message.reply_text("📊 ژورنال گروه آماده نیست؛ ربات را یک‌بار ری‌استارت کن.")
+        return
+    stats = await journal.stats(chat.id, 7)
+    if not stats["count"]:
+        await update.message.reply_text(
+            "📊 در ۷ روز گذشته پیامی در ژورنال ثبت نشده است (ژورنال از زمان فعال‌شدن ربات پر می‌شود)."
+        )
+        return
+    lines = [
+        "📊 گزارش ۷ روز گروه",
+        "",
+        f"💬 پیام: {h._fa_num(stats['count'])} · 👥 شرکت‌کننده: {h._fa_num(stats['unique_users'])}",
+    ]
+    if stats["media"]:
+        media_text = " · ".join(
+            f"{kind}: {h._fa_num(n)}"
+            for kind, n in sorted(stats["media"].items(), key=lambda kv: -kv[1])[:5]
+        )
+        lines.append(f"🖼 رسانه‌ها: {media_text}")
+    lines.append("\n🏆 فعال‌ترین‌ها:")
+    for name, count in stats["top_users"][:5]:
+        lines.append(f"• {name}: {h._fa_num(count)} پیام")
+    await update.message.reply_text("\n".join(lines))
+
+
+def _style_source(update, context) -> str:
+    args_text = " ".join(context.args or []).strip()
+    if args_text:
+        return args_text
+    msg = getattr(update, "message", None)
+    replied = getattr(msg, "reply_to_message", None) if msg is not None else None
+    if replied is None:
+        return ""
+    return (getattr(replied, "text", None) or getattr(replied, "caption", None) or "").strip()
+
+
+async def _cmd_style(update, context, style: str = "formal"):
+    deps = context.bot_data["deps"]
+    source = _style_source(update, context)
+    command_name = "rasmi" if style == "formal" else "mohavere"
+    label = "رسمی" if style == "formal" else "محاوره‌ای"
+    if not source:
+        await update.message.reply_text(
+            f"🎭 متن را ریپلای کن و /{command_name} بزن، یا بعد از دستور بنویس: /{command_name} <متن>",
+            reply_markup=_private_back_markup(update),
+        )
+        return
+    try:
+        out = await h.transform_style(deps, source, style)
+    except Exception as exc:
+        logger.warning("style transform failed: %s", exc)
+        await update.message.reply_text(
+            "⚠️ تبدیل لحن ممکن نشد؛ کمی بعد دوباره تلاش کن.",
+            reply_markup=_private_back_markup(update),
+        )
+        return
+    await update.message.reply_text(
+        f"🎭 نسخهٔ {label}:\n\n{out}", reply_markup=_private_back_markup(update)
+    )
 
 
 def _public_page(deps, name: str) -> str:
@@ -810,6 +907,12 @@ async def _on_callback(update, context):
             else panel_keyboard(getattr(context.bot, "username", None))
         )
         await context.bot.send_message(chat_id, text, reply_markup=markup)
+    elif data == "nav:weekly":
+        await _safe_edit(
+            query,
+            await h.on_weekly(deps, uid),
+            reply_markup=InlineKeyboardMarkup([back_row()]),
+        )
     elif data == "nav:support_send":
         await _safe_edit(
             query,
@@ -1284,6 +1387,12 @@ def build_application(settings: Settings, deps) -> Application:
     app.add_handler(CommandHandler("buy", _cmd_buy))
     app.add_handler(CommandHandler("balance", _cmd_balance))
     app.add_handler(CommandHandler("invite", _cmd_invite))
+    app.add_handler(CommandHandler("weekly", _cmd_weekly))
+    app.add_handler(CommandHandler("groupreport", _cmd_groupreport))
+    from functools import partial
+
+    app.add_handler(CommandHandler("rasmi", partial(_cmd_style, style="formal")))
+    app.add_handler(CommandHandler("mohavere", partial(_cmd_style, style="colloquial")))
     app.add_handler(CommandHandler("terms", _cmd_terms))
     app.add_handler(CommandHandler("privacy", _cmd_privacy))
     app.add_handler(CommandHandler("alias", _cmd_alias))

@@ -131,7 +131,7 @@ async def test_model_set_invalid_spec_returns_persian_error(settings):
 
 def test_keyboards():
     kb = start_keyboard()
-    assert len(kb.inline_keyboard) == 7  # گفتگو + یوتیوب + پنل/تنظیمات + حافظه/اسناد + دو استودیو + یادآور/briefing + تحقیق/راهنما
+    assert len(kb.inline_keyboard) == 8  # گفتگو + تحقیق/یوتیوب + پنل/تنظیمات… به‌علاوهٔ ردیف «هفتهٔ من»
     cbs = [b.callback_data for row in kb.inline_keyboard for b in row if b.callback_data]
     assert "yt:new" in cbs
     sk = settings_keyboard("auto", is_admin=True)

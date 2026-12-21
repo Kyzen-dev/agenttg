@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from uuid import uuid4
 
 from langchain_core.messages import HumanMessage
@@ -35,7 +36,8 @@ START_TEXT = (
 HELP_TEXT = (
     "❓ راهنمای دستیار\n\n"
     "💬 گفتگو و تحقیق\n"
-    "متن بنویس؛ برای خبر و قیمت روز می‌گردم و منبع می‌دهم. وسط پاسخ با ⛔ یا /stop متوقف کن. گفتگوی تازه: /new\n\n"
+    "متن بنویس؛ برای خبر و قیمت روز می‌گردم و منبع می‌دهم. وسط پاسخ با ⛔ یا /stop متوقف کن. گفتگوی تازه: /new\n"
+    "🎭 تبدیل لحن: روی هر پیامی ریپلای کن و /rasmi (رسمی) یا /mohavere (محاوره‌ای) بزن\n\n"
     "🧠 حافظه و اسناد\n"
     "«یادت باشه …» یعنی ذخیره در حافظه؛ مشاهده و حذف با /memory\n"
     "فایل PDF/TXT/DOCX بفرست و از آن بپرس؛ /docs و /forgetdoc <شناسه>\n\n"
@@ -48,7 +50,8 @@ HELP_TEXT = (
     "ویس ← متن و متن ← صدا با /voice و /voices (در صورت فعال بودن سرویس صوتی)\n"
     "/image <توصیف> یا /studio؛ عکس بفرستی تحلیلش می‌کنم\n\n"
     "👥 گروه‌ها\n"
-    "منشن یا ریپلای کن؛ خلاصهٔ چت با /summary 24h (ادمین گروه یا مالک)\n\n"
+    "منشن یا ریپلای کن؛ خلاصهٔ چت با /summary 24h (ادمین گروه یا مالک)\n"
+    "گزارش ۷ روز گروه با /groupreport (فعال‌ترین‌ها و رسانه‌ها)\n\n"
     "⭐ اعتبار و خرید\n"
     "موجودی و تراکنش‌ها با /balance؛ خرید آنی با Telegram Stars از /buy\n"
     "دوستانت را با /invite دعوت کن؛ هر دو طرف ۱ اعتبار هدیه می‌گیرید\n\n"
@@ -212,6 +215,68 @@ async def on_text(
 async def on_new(deps: Deps, chat_id: int) -> str:
     deps.user_state.setdefault(chat_id, {})["thread_suffix"] = uuid4().hex[:8]
     return "🆕 گفتگوی جدید شروع شد. چطور کمکت کنم؟"
+
+
+async def on_weekly(deps: Deps, user_id: int) -> str:
+    """کارت «هفتهٔ من»: جمع‌بندی ۷ روز اخیر کاربر از اعتبار، مصرف مدل، حافظه و یادآورها."""
+    week_ago = time.time() - 7 * 86400
+    lines = ["📊 هفتهٔ تو", ""]
+    if deps.credits is not None:
+        balance = await deps.credits.balance(user_id)
+        history = await deps.credits.history(user_id, 200)
+        spent = -sum(r["delta"] for r in history if r["delta"] < 0 and r["ts"] >= week_ago)
+        earned = sum(r["delta"] for r in history if r["delta"] > 0 and r["ts"] >= week_ago)
+        lines.append(f"⭐ اعتبار: {_fa_num(balance)} واحد")
+        lines.append(f"↘ مصرف این هفته: {_fa_num(spent)} · ↗ دریافتی: {_fa_num(earned)}")
+    if deps.usage_store is not None and hasattr(deps.usage_store, "user_summary"):
+        usage = await deps.usage_store.user_summary(user_id, 7)
+        if usage["calls"]:
+            lines.append(
+                f"🤖 گفتگو با مدل: {_fa_num(usage['calls'])} نوبت · {_fa_num(usage['total'])} توکن"
+            )
+    facts: list = []
+    if deps.memory is not None:
+        facts = await deps.memory.list_facts(user_id, limit=1000)
+    new_facts = sum(1 for f in facts if f.created_at.timestamp() >= week_ago)
+    lines.append(f"🧠 حافظه: {_fa_num(len(facts))} خاطره ({_fa_num(new_facts)} جدید این هفته)")
+    if deps.docs is not None:
+        lines.append(f"📚 اسناد ذخیره‌شده: {_fa_num(len(await deps.docs.list(user_id)))}")
+    if deps.reminders is not None:
+        active = [r for r in await deps.reminders.list_for_user(user_id) if r.enabled]
+        lines.append(f"⏰ یادآورهای فعال: {_fa_num(len(active))}")
+    feedback_store = getattr(deps, "feedback", None)
+    if feedback_store is not None:
+        fb_counts = await feedback_store.user_counts(user_id, 7)
+        if fb_counts["up"] or fb_counts["down"]:
+            lines.append(
+                f"💬 بازخورد این هفته: 👍 {_fa_num(fb_counts['up'])} · 👎 {_fa_num(fb_counts['down'])}"
+            )
+    lines.append("\nجزئیات هر بخش از منوی اصلی در دسترس است.")
+    return "\n".join(lines)
+
+
+async def transform_style(deps: Deps, text: str, style: str) -> str:
+    """تبدیل لحن متن (رسمی/محاوره‌ای) با مدل utility؛ معنای متن حفظ می‌شود."""
+    from agenttg.models_registry import build_utility_model
+
+    brief = (
+        "رسمی و ادبی، با حفظ دقیق معنا"
+        if style == "formal"
+        else "محاوره‌ای و خودمانیِ طبیعی و روان، با حفظ دقیق معنا"
+    )
+    model = build_utility_model(deps.settings)
+    result = await model.ainvoke(
+        [
+            (
+                "human",
+                f"متن زیر را به فارسی {brief} بازنویسی کن و فقط نسخهٔ بازنویسی‌شده را برگردان:\n\n{text[:4000]}",
+            )
+        ]
+    )
+    out = getattr(result, "content", "") or ""
+    if isinstance(out, list):
+        out = "".join(b.get("text", "") for b in out if isinstance(b, dict))
+    return str(out).strip() or text
 
 
 async def on_memory_view(deps: Deps, user_id: int) -> tuple[str, InlineKeyboardMarkup]:

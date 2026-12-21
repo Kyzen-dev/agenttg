@@ -157,6 +157,20 @@ class UsageStore:
         }
 
 
+    async def user_summary(self, user_id: int, days: int = 7) -> dict:
+        """مصرف یک کاربر در بازه: تعداد فراخوانی مدل، توکن و هزینهٔ تخمینی."""
+        since = time.time() - days * 86400
+        async with aiosqlite.connect(self._db) as db:
+            async with db.execute(
+                "SELECT COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0), "
+                "COALESCE(SUM(cost), 0), COUNT(*) FROM usage WHERE user_id=? AND ts>=?",
+                (int(user_id), since),
+            ) as cur:
+                row = await cur.fetchone()
+        inp, out, cost, calls = (int(row[0]), int(row[1]), float(row[2]), int(row[3])) if row else (0, 0, 0.0, 0)
+        return {"input": inp, "output": out, "total": inp + out, "cost": round(cost, 6), "calls": calls}
+
+
 def empty_summary(days: int = 7) -> dict:
     return {
         "days": days, "total_input": 0, "total_output": 0, "total_tokens": 0,

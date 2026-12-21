@@ -15,6 +15,44 @@ from agenttg.tools.web_search import web_search_tool
 
 logger = logging.getLogger(__name__)
 
+# تعطیلات رسمی ۱۴۰۵ (کلید: (ماه، روز) شمسی ← عنوان)؛ منبع: تقویم رسمی کشور
+HOLIDAYS_1405: dict[tuple[int, int], str] = {
+    (1, 1): "نوروز و عید سعید فطر",
+    (1, 2): "عید نوروز",
+    (1, 3): "عید نوروز",
+    (1, 4): "عید نوروز",
+    (1, 12): "روز جمهوری اسلامی",
+    (1, 13): "روز طبیعت (سیزده‌بدر)",
+    (1, 24): "شهادت امام جعفر صادق (ع)",
+    (3, 3): "شهادت امام محمد باقر (ع)",
+    (3, 6): "عید سعید قربان",
+    (3, 14): "رحلت امام خمینی (ره) و عید غدیر",
+    (3, 15): "قیام ۱۵ خرداد",
+    (4, 3): "تاسوعای حسینی",
+    (4, 4): "عاشورای حسینی",
+    (5, 13): "اربعین حسینی",
+    (5, 21): "رحلت حضرت پیامبر (ص) و شهادت امام حسن مجتبی (ع)",
+    (5, 22): "شهادت امام رضا (ع)",
+    (5, 30): "شهادت امام حسن عسکری (ع)",
+    (6, 8): "میلاد حضرت پیامبر (ص) و امام جعفر صادق (ع)",
+    (8, 22): "شهادت حضرت فاطمهٔ زهرا (س)",
+    (10, 2): "ولادت امام علی (ع) ـ روز پدر",
+    (10, 16): "مبعث حضرت پیامبر (ص)",
+    (11, 4): "نیمهٔ شعبان ـ ولادت امام زمان (عج)",
+    (11, 22): "پیروزی انقلاب اسلامی",
+    (12, 9): "شهادت امیرالمؤمنین علی (ع)",
+    (12, 19): "عید سعید فطر",
+    (12, 20): "تعطیل عید سعید فطر",
+    (12, 29): "روز ملی شدن صنعت نفت",
+}
+
+
+def holiday_title(day) -> str | None:
+    """عنوان تعطیل رسمی یک تاریخ شمسی (فعلاً دادهٔ ۱۴۰۵)؛ وگرنه None."""
+    if getattr(day, "year", None) != 1405:
+        return None
+    return HOLIDAYS_1405.get((day.month, day.day))
+
 
 def _today_jalali() -> str:
     j = jdatetime.datetime.now()
@@ -31,6 +69,13 @@ async def build_briefing(deps: Deps, user_id: int) -> str:
         if rj == today:
             todays.append(r)
     lines = [f"🌅 Briefing امروز — {_today_jalali()}", ""]
+    today_j = jdatetime.date.today()
+    today_holiday = holiday_title(today_j)
+    if today_holiday:
+        lines.append(f"🎉 امروز: {today_holiday} (تعطیل رسمی)")
+    tomorrow_holiday = holiday_title(today_j + timedelta(days=1))
+    if tomorrow_holiday:
+        lines.append(f"📅 فردا: {tomorrow_holiday} (تعطیل رسمی)")
     if todays:
         lines.append("⏰ کارهای امروز:")
         lines.extend(f"• {r.text}" for r in todays)
