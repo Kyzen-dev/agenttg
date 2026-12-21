@@ -33,7 +33,7 @@ async def on_balance(deps: Deps, user_id: int) -> str:
 async def on_buy(deps: Deps, user_id: int) -> tuple[str, InlineKeyboardMarkup]:
     text = (
         "⭐ خرید اعتبار با Telegram Stars\n\n"
-        "هر بسته بلافاصله بعد از پرداخت به موجودی‌ات اضافه می‌شود.\n"
+        "پرداخت امن و آنی؛ اعتبار بلافاصله پس از پرداخت به موجودی‌ات اضافه می‌شود.\n"
         "تصویر، صدا و رونویسی هر کدام ۱ اعتبار مصرف می‌کنند."
     )
     return text, buy_keyboard()

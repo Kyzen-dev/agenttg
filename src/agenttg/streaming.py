@@ -64,6 +64,8 @@ def format_html(text: str) -> str:
     )
     # 2) کدهای inline نیز از bold/italic محافظت شوند
     escaped = _MD_CODE.sub(lambda m: _stash(f"<code>{m.group(1)}</code>"), escaped)
+    # ۴) فهرست‌های خطی مدل به بولت خوانا تبدیل شوند (داخل کدها قبلاً ذخیره شده‌اند)
+    escaped = re.sub(r"(?m)^[ \t]*- (?=\S)", "• ", escaped)
     # 3) تیترهای Markdown به بولد تبدیل شوند
     escaped = _MD_HEADING.sub(lambda m: f"<b>{m.group(2).strip()}</b>", escaped)
     # 4) نقل‌قول‌ها

@@ -127,20 +127,37 @@ def _start_kb(deps) -> InlineKeyboardMarkup:
     return start_keyboard(deps.settings.webapp.public_url if deps.settings.webapp.enabled else None)
 
 
-async def _settings_keyboard(deps, uid: int) -> InlineKeyboardMarkup:
-    """کیبورد تنظیمات با مقادیر ذخیره‌شدهٔ کاربر (حالت صوتی، زبان، Briefing)."""
+async def _prefs(deps, uid: int) -> dict:
+    """تنظیمات مؤثر کاربر: حالت صوتی، زبان پاسخ، وضعیت Briefing روزانه."""
     stored: dict = {}
     if deps.settings_store is not None:
         stored = await deps.settings_store.get(uid)
     state = deps.user_state.get(uid, {})
-    voice_mode = state.get("voice_mode") or stored.get("voice_mode") or h.voice_mode_of(deps, uid)
-    language = state.get("language") or stored.get("language") or "fa"
     briefing_raw = state.get("briefing_enabled") or stored.get("briefing_enabled")
+    return {
+        "voice_mode": state.get("voice_mode") or stored.get("voice_mode") or h.voice_mode_of(deps, uid),
+        "language": state.get("language") or stored.get("language") or "fa",
+        "briefing_enabled": briefing_raw != "off",
+    }
+
+
+async def _settings_keyboard(deps, uid: int) -> InlineKeyboardMarkup:
+    """کیبورد تنظیمات با مقادیر ذخیره‌شدهٔ کاربر (حالت صوتی، زبان، Briefing)."""
+    prefs = await _prefs(deps, uid)
     return settings_keyboard(
-        voice_mode,
+        prefs["voice_mode"],
         is_admin(deps.settings, uid),
-        language=language,
-        briefing_enabled=briefing_raw != "off",
+        language=prefs["language"],
+        briefing_enabled=prefs["briefing_enabled"],
+    )
+
+
+async def _settings_text(deps, uid: int) -> str:
+    prefs = await _prefs(deps, uid)
+    return h.settings_text(
+        voice_mode=prefs["voice_mode"],
+        language=prefs["language"],
+        briefing_enabled=prefs["briefing_enabled"],
     )
 
 
@@ -521,7 +538,7 @@ async def _cmd_settings(update, context):
     deps = context.bot_data["deps"]
     uid = update.effective_user.id
     await update.message.reply_text(
-        h.settings_text(),
+        await _settings_text(deps, uid),
         reply_markup=await _settings_keyboard(deps, uid),
     )
 
@@ -718,6 +735,37 @@ async def _on_callback(update, context):
             else panel_keyboard(getattr(context.bot, "username", None))
         )
         await context.bot.send_message(chat_id, text, reply_markup=markup)
+    elif data == "nav:support_send":
+        await _safe_edit(
+            query,
+            "📩 پشتیبانی و بازخورد\n\n"
+            "متن پیامت را بعد از این دستور بفرست:\n/support <متن پیام>\n\n"
+            "برای درخواست حذف داده هم همین مسیر کافی است.",
+            reply_markup=InlineKeyboardMarkup([back_row()]),
+        )
+    elif data == "nav:export_send":
+        if chat_id > 0:
+            try:
+                await send_user_export(
+                    deps,
+                    context.bot,
+                    chat_id,
+                    uid,
+                    aliases=context.bot_data.get("aliases"),
+                )
+            except Exception as exc:
+                logger.warning("export callback failed: %s", exc)
+                await _safe_edit(
+                    query,
+                    "⚠️ ساخت خروجی ممکن نشد؛ کمی بعد دوباره تلاش کن.",
+                    reply_markup=InlineKeyboardMarkup([back_row()]),
+                )
+        else:
+            await _safe_edit(
+                query,
+                "🔒 خروجی داده‌ها فقط در چت خصوصی فرستاده می‌شود.",
+                reply_markup=InlineKeyboardMarkup([back_row()]),
+            )
     elif data == "yt:new":
         deps.user_state.setdefault(uid, {})["awaiting_youtube"] = True
         await _safe_edit(
@@ -865,7 +913,7 @@ async def _on_callback(update, context):
         )
     elif data == "nav:settings":
         await _safe_edit(query,
-            h.settings_text(),
+            await _settings_text(deps, uid),
             reply_markup=await _settings_keyboard(deps, uid),
         )
     elif data == "nav:memory":
@@ -879,7 +927,7 @@ async def _on_callback(update, context):
         mode = data.split(":", 1)[1]
         await h.on_settings_toggle(deps, mode, uid)
         await _safe_edit(query,
-            h.settings_text(),
+            await _settings_text(deps, uid),
             reply_markup=await _settings_keyboard(deps, uid),
         )
     elif data.startswith("set_lang:"):
@@ -889,7 +937,7 @@ async def _on_callback(update, context):
             if deps.settings_store is not None:
                 await deps.settings_store.set(uid, language=language)
         await _safe_edit(query,
-            h.settings_text(),
+            await _settings_text(deps, uid),
             reply_markup=await _settings_keyboard(deps, uid),
         )
     elif data.startswith("set_briefing:"):
@@ -898,7 +946,7 @@ async def _on_callback(update, context):
         if deps.settings_store is not None:
             await deps.settings_store.set(uid, briefing_enabled=value)
         await _safe_edit(query,
-            h.settings_text(),
+            await _settings_text(deps, uid),
             reply_markup=await _settings_keyboard(deps, uid),
         )
     elif data.startswith("forget:"):

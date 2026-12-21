@@ -13,35 +13,38 @@ def start_keyboard(public_url: str | None = None) -> InlineKeyboardMarkup:
     first = (
         InlineKeyboardButton("🎛 پنل وب", web_app=WebAppInfo(url=public_url))
         if public_url and public_url.startswith("https://")
-        else InlineKeyboardButton("💬 راهنمای گفتگو", callback_data="nav:help")
+        else InlineKeyboardButton("📩 پشتیبانی", callback_data="nav:support_send")
     )
     return InlineKeyboardMarkup(
         [
             [InlineKeyboardButton("💬 شروع گفتگو", callback_data="nav:chat")],
-            [InlineKeyboardButton("📺 خلاصهٔ یوتیوب", callback_data="yt:new")],
-            [first, InlineKeyboardButton("⚙️ تنظیمات", callback_data="nav:settings")],
             [
-                InlineKeyboardButton("🧠 حافظه", callback_data="nav:memory"),
-                InlineKeyboardButton("📚 اسناد", callback_data="nav:docs"),
+                InlineKeyboardButton("🔍 تحقیق سریع", callback_data="nav:research"),
+                InlineKeyboardButton("📺 یوتیوب", callback_data="yt:new"),
             ],
             [
                 InlineKeyboardButton("🎙 استودیوی صدا", callback_data="vstudio:open"),
                 InlineKeyboardButton("🎬 استودیوی تصویر", callback_data="studio:open"),
             ],
             [
-                InlineKeyboardButton("⏰ یادآورها", callback_data="nav:reminders"),
-                InlineKeyboardButton("🌅 Briefing", callback_data="nav:briefing"),
+                InlineKeyboardButton("🧠 حافظهٔ من", callback_data="nav:memory"),
+                InlineKeyboardButton("📚 اسناد من", callback_data="nav:docs"),
             ],
             [
-                InlineKeyboardButton("🔍 نمونه تحقیق", callback_data="nav:research"),
-                InlineKeyboardButton("❓ راهنما", callback_data="nav:help"),
+                InlineKeyboardButton("⏰ یادآورها", callback_data="nav:reminders"),
+                InlineKeyboardButton("🌅 Briefing روزانه", callback_data="nav:briefing"),
             ],
+            [
+                InlineKeyboardButton("⚙️ تنظیمات", callback_data="nav:settings"),
+                InlineKeyboardButton("⭐ اعتبار", callback_data="nav:economy"),
+            ],
+            [first, InlineKeyboardButton("❓ راهنما", callback_data="nav:help")],
         ]
     )
 
 
 def back_row() -> list[InlineKeyboardButton]:
-    return [InlineKeyboardButton("◀ بازگشت", callback_data="nav:start")]
+    return [InlineKeyboardButton("🏠 بازگشت", callback_data="nav:start")]
 
 
 def panel_keyboard(username: str | None = None) -> InlineKeyboardMarkup:
@@ -75,6 +78,7 @@ def settings_keyboard(
             ),
         ],
     ]
+    rows.append([InlineKeyboardButton("📦 خروجی داده‌های من", callback_data="nav:export_send")])
     if is_admin:
         rows.append([InlineKeyboardButton("🤖 تغییر مدل", callback_data="nav:model")])
     rows.append(back_row())
@@ -102,7 +106,7 @@ def voice_choice_keyboard() -> InlineKeyboardMarkup:
             ],
             [
                 InlineKeyboardButton("🎬 استودیو تصویر", callback_data="studio:open"),
-                InlineKeyboardButton("◀ بازگشت", callback_data="nav:start"),
+                InlineKeyboardButton("🏠 بازگشت", callback_data="nav:start"),
             ],
         ]
     )

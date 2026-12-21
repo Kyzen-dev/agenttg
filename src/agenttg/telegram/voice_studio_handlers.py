@@ -55,7 +55,7 @@ def voice_studio_keyboard(state: dict) -> InlineKeyboardMarkup:
     if s.get("last_text"):
         rows.append([InlineKeyboardButton("🔁 بازتولید آخرین متن", callback_data="vstudio:regen")])
     rows.append([InlineKeyboardButton("🕘 تاریخچهٔ صداهای من", callback_data="vstudio:history")])
-    rows.append([InlineKeyboardButton("◀ بازگشت به خانه", callback_data="nav:start")])
+    rows.append([InlineKeyboardButton("🏠 بازگشت به خانه", callback_data="nav:start")])
     return InlineKeyboardMarkup(rows)
 
 

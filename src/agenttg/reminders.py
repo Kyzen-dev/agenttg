@@ -133,7 +133,7 @@ class ReminderScheduler:
                     reminder.chat_id,
                     f"⏰ یادآوری: {reminder.text}",
                     reply_markup=InlineKeyboardMarkup(
-                        [[InlineKeyboardButton("◀ بازگشت", callback_data="nav:start")]]
+                        [[InlineKeyboardButton("🏠 بازگشت", callback_data="nav:start")]]
                     ),
                 )
                 await self._store.mark_fired(reminder)

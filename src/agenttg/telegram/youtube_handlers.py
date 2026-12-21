@@ -42,7 +42,7 @@ def extract_youtube_link(text: str) -> str | None:
 
 
 def youtube_input_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup([[InlineKeyboardButton("◀ بازگشت", callback_data="nav:start")]])
+    return InlineKeyboardMarkup([[InlineKeyboardButton("🏠 بازگشت", callback_data="nav:start")]])
 
 
 def _style_button(style: str, icon: str, label: str, current: str, video_id: str) -> InlineKeyboardButton:
@@ -68,7 +68,7 @@ def youtube_result_keyboard(video_id: str, style: str = "standard") -> InlineKey
             ],
             [
                 InlineKeyboardButton("📺 لینک دیگر", callback_data="yt:new"),
-                InlineKeyboardButton("◀ بازگشت", callback_data="nav:start"),
+                InlineKeyboardButton("🏠 بازگشت", callback_data="nav:start"),
             ],
         ]
     )
@@ -83,7 +83,7 @@ def youtube_teaser_keyboard(video_id: str) -> InlineKeyboardMarkup:
                     "🔗 باز کردن ویدیو", url=f"https://www.youtube.com/watch?v={video_id}"
                 )
             ],
-            [InlineKeyboardButton("◀ بازگشت", callback_data="nav:start")],
+            [InlineKeyboardButton("🏠 بازگشت", callback_data="nav:start")],
         ]
     )
 
@@ -95,7 +95,7 @@ def youtube_error_keyboard(video_id: str | None = None) -> InlineKeyboardMarkup:
     rows.append(
         [
             InlineKeyboardButton("📺 لینک دیگر", callback_data="yt:new"),
-            InlineKeyboardButton("◀ بازگشت", callback_data="nav:start"),
+            InlineKeyboardButton("🏠 بازگشت", callback_data="nav:start"),
         ]
     )
     return InlineKeyboardMarkup(rows)

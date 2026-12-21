@@ -56,7 +56,7 @@ def studio_keyboard(state: dict) -> InlineKeyboardMarkup:
             [InlineKeyboardButton(f"تعداد: {s['n']}", callback_data="istudio:n")],
             [InlineKeyboardButton("🎬 بساز", callback_data="istudio:generate")],
             [InlineKeyboardButton("🖼 ویرایش عکس من", callback_data="istudio:edit")],
-            [InlineKeyboardButton("◀ بازگشت", callback_data="nav:start")],
+            [InlineKeyboardButton("🏠 بازگشت", callback_data="nav:start")],
         ]
     )
 
