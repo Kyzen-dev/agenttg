@@ -23,6 +23,16 @@ from agenttg.briefing import send_briefing
 from agenttg.config import Settings
 from agenttg.telegram import handlers as h
 from agenttg.telegram.account_handlers import forward_support, send_user_export
+from agenttg.telegram.admin_handlers import (
+    admin_keyboard,
+    admin_sub_keyboard,
+    audit_text,
+    blocked_text,
+    handle_admin_text,
+    panel_text,
+    usage_text,
+    users_text,
+)
 from agenttg.telegram.auth import AuthMiddleware, is_admin
 from agenttg.telegram.document_handlers import on_docs, on_document, on_forgetdoc
 from agenttg.telegram.economy_handlers import (
@@ -116,7 +126,7 @@ BASE_COMMANDS = [
     ("alias", "نام مستعار مخاطب"),
     ("help", "راهنما"),
 ]
-ADMIN_EXTRA = [("model", "تغییر مدل"), ("status", "وضعیت سرویس"), ("audit", "گزارش اکشن‌ها")]
+ADMIN_EXTRA = [("model", "تغییر مدل"), ("status", "وضعیت سرویس"), ("audit", "گزارش اکشن‌ها"), ("admin", "پنل مدیریت")]
 
 
 def commands_for(is_admin: bool) -> list[tuple[str, str]]:
@@ -575,6 +585,17 @@ async def _cmd_audit(update, context):
     await update.message.reply_text("📜 آخرین اکشن‌ها:\n" + "\n".join(lines))
 
 
+async def _cmd_admin(update, context):
+    deps = context.bot_data["deps"]
+    if not is_admin(deps.settings, update.effective_user.id):
+        await update.message.reply_text(
+            "⛔ فقط مالک ربات می‌تواند از پنل مدیریت استفاده کند.",
+            reply_markup=_private_back_markup(update),
+        )
+        return
+    await update.message.reply_text(await panel_text(deps), reply_markup=admin_keyboard())
+
+
 async def _cmd_voice(update, context):
     deps = context.bot_data["deps"]
     uid = update.effective_user.id
@@ -635,6 +656,17 @@ async def _on_text(update, context):
     if user is None:
         return
     uid = user.id
+    handled_admin = await handle_admin_text(
+        deps,
+        context.bot,
+        uid,
+        update.effective_chat.id,
+        text,
+        aliases=context.bot_data.get("aliases"),
+    )
+    if handled_admin is not None:
+        await message.reply_text(handled_admin, reply_markup=admin_keyboard())
+        return
     if deps.user_state.get(uid, {}).get("awaiting_tts"):
         deps.user_state[uid]["tts_text"] = text
         await on_pending_tts(deps, uid, context.bot, update.effective_chat.id)
@@ -1017,6 +1049,73 @@ async def _on_callback(update, context):
         await query.edit_message_text(f"✅ صدای پیش‌فرض تو روی {filename} تنظیم شد.")
     elif data == "stop:gen":
         deps.user_state.setdefault(chat_id, {})["stop"] = True
+    elif data.startswith("admin:"):
+        if not is_admin(deps.settings, uid):
+            await _safe_edit(
+                query,
+                "⛔ فقط مالک ربات می‌تواند از پنل مدیریت استفاده کند.",
+                reply_markup=InlineKeyboardMarkup([back_row()]),
+            )
+            return
+        action = data.split(":", 1)[1]
+        if action == "panel":
+            await _safe_edit(query, await panel_text(deps), reply_markup=admin_keyboard())
+        elif action == "status":
+            await _safe_edit(query, await h.on_status(deps), reply_markup=admin_sub_keyboard())
+        elif action == "users":
+            await _safe_edit(query, await users_text(deps), reply_markup=admin_sub_keyboard())
+        elif action == "usage":
+            await _safe_edit(query, await usage_text(deps), reply_markup=admin_sub_keyboard())
+        elif action == "audit":
+            await _safe_edit(query, await audit_text(deps), reply_markup=admin_sub_keyboard())
+        elif action == "blocked":
+            blocked_str, blocked_markup = await blocked_text(deps)
+            await _safe_edit(query, blocked_str, reply_markup=blocked_markup)
+        elif action.startswith("unblock:"):
+            try:
+                target = int(action.split(":", 1)[1])
+            except (ValueError, IndexError):
+                target = 0
+            if deps.settings_store is not None and target:
+                await deps.settings_store.unblock(target)
+                try:
+                    audit = AuditLog(actions_db_path(deps.settings))
+                    await audit.setup()
+                    await audit.record(uid, "admin_unblock", str(target), "done")
+                except Exception as exc:
+                    logger.debug("admin unblock audit failed: %s", exc)
+            blocked_str, blocked_markup = await blocked_text(deps)
+            await _safe_edit(query, blocked_str, reply_markup=blocked_markup)
+        elif action == "grant":
+            deps.user_state.setdefault(uid, {})["awaiting_admin_grant"] = True
+            await _safe_edit(
+                query,
+                "⭐ افزودن اعتبار دستی\n\nآیدی عددی کاربر و مقدار را بفرست:\n<آیدی> <مقدار> [دلیل]\nمثلاً: 123456789 10 هدیه",
+                reply_markup=admin_sub_keyboard(),
+            )
+        elif action == "broadcast":
+            deps.user_state.setdefault(uid, {})["awaiting_admin_broadcast"] = True
+            await _safe_edit(
+                query,
+                "📣 پیام همگانی\n\nمتن پیام را بفرست تا برای همهٔ کاربران (به‌جز مسدودها) ارسال شود:",
+                reply_markup=admin_sub_keyboard(),
+            )
+        elif action == "block":
+            deps.user_state.setdefault(uid, {})["awaiting_admin_block"] = True
+            await _safe_edit(
+                query,
+                "🚫 مسدود کردن کاربر\n\nآیدی عددی کاربر را بفرست (دلیل اختیاری است):",
+                reply_markup=admin_sub_keyboard(),
+            )
+        elif action == "wipe":
+            deps.user_state.setdefault(uid, {})["awaiting_admin_wipe"] = True
+            await _safe_edit(
+                query,
+                "🗑 پاک‌سازی دادهٔ کاربر\n\nآیدی عددی کاربر را بفرست؛ حافظه، اسناد، یادآورها، صداها و تنظیماتش حذف و موجودی‌اش صفر می‌شود:",
+                reply_markup=admin_sub_keyboard(),
+            )
+        else:
+            await _safe_edit(query, await panel_text(deps), reply_markup=admin_keyboard())
     elif data.startswith("buy:"):
         key = data.split(":", 1)[1]
         try:
@@ -1087,7 +1186,8 @@ def build_application(settings: Settings, deps) -> Application:
     app.bot_data["settings"] = settings
     app.bot_data["deps"] = deps
 
-    app.add_handler(TypeHandler(Update, AuthMiddleware(settings)), group=-1)
+    _block_checker = deps.settings_store.is_blocked if getattr(deps, "settings_store", None) is not None else None
+    app.add_handler(TypeHandler(Update, AuthMiddleware(settings, block_checker=_block_checker)), group=-1)
     app.add_handler(CommandHandler("start", _cmd_start))
     app.add_handler(CommandHandler("new", _cmd_new))
     app.add_handler(CommandHandler("youtube", _cmd_youtube))
@@ -1101,6 +1201,7 @@ def build_application(settings: Settings, deps) -> Application:
     app.add_handler(CommandHandler("help", _cmd_help))
     app.add_handler(CommandHandler("status", _cmd_status))
     app.add_handler(CommandHandler("audit", _cmd_audit))
+    app.add_handler(CommandHandler("admin", _cmd_admin))
     app.add_handler(CommandHandler("model", _cmd_model))
     app.add_handler(CommandHandler("buy", _cmd_buy))
     app.add_handler(CommandHandler("balance", _cmd_balance))

@@ -76,6 +76,13 @@ class MemoryStore:
                 return True
         return False
 
+    async def clear(self, user_id: int) -> int:
+        """حذف همهٔ خاطره‌های بلندمدت کاربر؛ تعداد حذف‌شده را برمی‌گرداند."""
+        items = await self._store.asearch(_namespace(user_id), limit=1000)
+        for item in items:
+            await self._store.adelete(_namespace(user_id), key=item.key)
+        return len(items)
+
     async def injection_text(self, user_id: int) -> str:
         facts = await self.list_facts(user_id, limit=50)
         if not facts:

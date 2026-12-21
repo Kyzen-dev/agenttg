@@ -19,7 +19,7 @@ def test_commands_for_scopes():
     base = commands_for(False)
     admin = commands_for(True)
     assert len(base) == 22
-    assert len(admin) == 25
+    assert len(admin) == 26
     assert ("buy", "خرید اعتبار") in base
     assert ("summary", "خلاصهٔ چت گروه") in base
     assert ("stop", "توقف پاسخ") in base

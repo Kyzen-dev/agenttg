@@ -130,3 +130,13 @@ class CreditStore:
             ) as cur:
                 rows = await cur.fetchall()
         return [{"delta": r[0], "reason": r[1], "ts": r[2]} for r in rows]
+
+    async def list_balances(self, limit: int = 20) -> list[dict]:
+        """فهرست موجودی کاربران برای پنل مدیریت (بیشترین موجودی اول)."""
+        async with aiosqlite.connect(self._db) as db:
+            async with db.execute(
+                "SELECT user_id, credits FROM balances ORDER BY credits DESC, user_id LIMIT ?",
+                (int(limit),),
+            ) as cur:
+                rows = await cur.fetchall()
+        return [{"user_id": r[0], "credits": int(r[1])} for r in rows]

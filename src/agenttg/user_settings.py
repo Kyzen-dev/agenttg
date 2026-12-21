@@ -30,6 +30,14 @@ CREATE TABLE IF NOT EXISTS user_settings (
 );
 """
 
+_BLOCKED_SCHEMA = """
+CREATE TABLE IF NOT EXISTS blocked_users (
+    user_id INTEGER PRIMARY KEY,
+    reason TEXT,
+    ts REAL NOT NULL
+);
+"""
+
 
 class UserSettingsStore:
     def __init__(self, db_path: str | Path) -> None:
@@ -40,7 +48,7 @@ class UserSettingsStore:
         async with aiosqlite.connect(self._db) as db:
             await db.execute("PRAGMA journal_mode=WAL")
             await db.execute("PRAGMA busy_timeout=10000")
-            await db.executescript(_SCHEMA)
+            await db.executescript(_SCHEMA + _BLOCKED_SCHEMA)
             async with db.execute("PRAGMA table_info(user_settings)") as cur:
                 columns = {row[1] for row in await cur.fetchall()}
             for column in _FIELDS:
@@ -96,3 +104,42 @@ class UserSettingsStore:
                 ),
             )
             await db.commit()
+
+    async def block(self, user_id: int, reason: str = "") -> None:
+        async with aiosqlite.connect(self._db) as db:
+            await db.execute(
+                "INSERT INTO blocked_users (user_id, reason, ts) VALUES (?,?,?) "
+                "ON CONFLICT(user_id) DO UPDATE SET reason=excluded.reason, ts=excluded.ts",
+                (int(user_id), (reason or "")[:200], time.time()),
+            )
+            await db.commit()
+
+    async def unblock(self, user_id: int) -> bool:
+        async with aiosqlite.connect(self._db) as db:
+            cur = await db.execute("DELETE FROM blocked_users WHERE user_id=?", (int(user_id),))
+            await db.commit()
+            return cur.rowcount == 1
+
+    async def is_blocked(self, user_id: int) -> bool:
+        async with aiosqlite.connect(self._db) as db:
+            async with db.execute(
+                "SELECT 1 FROM blocked_users WHERE user_id=?", (int(user_id),)
+            ) as cur:
+                return await cur.fetchone() is not None
+
+    async def list_blocked(self, limit: int = 50) -> list[dict]:
+        async with aiosqlite.connect(self._db) as db:
+            async with db.execute(
+                "SELECT user_id, reason, ts FROM blocked_users ORDER BY ts DESC LIMIT ?",
+                (int(limit),),
+            ) as cur:
+                rows = await cur.fetchall()
+        return [{"user_id": r[0], "reason": r[1] or "", "ts": r[2]} for r in rows]
+
+    async def delete_user(self, user_id: int) -> bool:
+        """حذف تنظیمات و وضعیت مسدودی کاربر (برای پاک‌سازی داده توسط ادمین)."""
+        async with aiosqlite.connect(self._db) as db:
+            cur = await db.execute("DELETE FROM user_settings WHERE user_id=?", (int(user_id),))
+            await db.execute("DELETE FROM blocked_users WHERE user_id=?", (int(user_id),))
+            await db.commit()
+            return cur.rowcount == 1
