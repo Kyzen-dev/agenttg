@@ -6,6 +6,7 @@ __pycache__/
 *.db-wal
 .env
 config.yaml
+!deploy/altare/config.yaml
 data/
 backups/
 logs/

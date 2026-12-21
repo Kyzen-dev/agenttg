@@ -1,0 +1,63 @@
+# پیکربندی AgentTg برای سرور Altare (Bot Hosting – Python)
+# توکن‌ها و کلیدها در فایل .env کنار همین فایل قرار می‌گیرند (از .env.example کپی شود).
+bot:
+  token: ${BOT_TOKEN}
+  public: true
+  admin_ids: [766810509]
+  allowed_user_ids: []
+  polling: true
+  stream_draft: true
+
+models:
+  main: 1xai:gpt-4o-mini
+  utility: 1xai:qwen3.7-flash
+  fallbacks:
+    - 1xai:qwen3.7-flash
+    - 1xai:gpt-6-luna
+  onexai_base_url: https://1xai.ir/v1
+  numes_base_url: https://api.numes.ai/api/v1
+  base_url: https://api.hyperapi.cloud/v1
+  image_model: gpt-image-2.6-flare
+  image_edit_style: edits
+  vision_model: 1xai:gpt-4o-mini
+  api_key_env_map:
+    "1xai": ONEXAI_API_KEY
+    openai-compatible: HYPER_API_KEY
+  pricing_currency: IRT
+  pricing:
+    gpt-4o-mini: [50698, 202791]
+    qwen3.7-flash: [10140, 43938]
+    gpt-6-luna: [33799, 168993]
+    gpt-4.1-mini: [135194, 540776]
+
+persona:
+  name: دستیار
+  tone: صمیمی، دقیق و حرفه‌ای
+
+db:
+  sqlite_path: data/agenttg.db
+  postgres_dsn: null
+
+voice:
+  cilla_base_url: http://127.0.0.1:8000
+  mode: "off"
+  model: lite
+  voice: parisa.wav
+
+tools:
+  tavily_api_key: ${TAVILY_API_KEY}
+  image_enabled: true
+
+# مینی‌اپ فعلاً غیرفعال است (روی Altare Bot Hosting، HTTPS پیش‌فرض وجود ندارد).
+webapp:
+  enabled: false
+  host: 0.0.0.0
+  port: 8766
+  public_url: http://127.0.0.1:8766
+
+# سرور MCP تلگرام-اکشنز بدون uv و با اسکریپت ریشه‌ای اجرا می‌شود.
+# telegram-mcp (ویندوزی/اکانت شخصی) روی سرور نیست.
+mcp_servers:
+  telegram-actions:
+    command: python
+    args: ["telegram_actions_server.py"]
