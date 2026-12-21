@@ -126,6 +126,7 @@ def create_webapp(deps: Deps) -> FastAPI:
                 "tone": stored.get("persona_tone", deps.settings.persona.tone),
             },
             "language": stored.get("language", "fa"),
+            "briefing_enabled": stored.get("briefing_enabled", "on") != "off",
             "is_admin": is_admin(deps.settings, uid),
         }
 
@@ -158,6 +159,10 @@ def create_webapp(deps: Deps) -> FastAPI:
             if not 1 <= len(tone) <= 80:
                 raise HTTPException(status_code=400, detail="لحن دستیار باید بین ۱ تا ۸۰ کاراکتر باشد")
             fields["persona_tone"] = tone
+        if payload.get("briefing_enabled") is not None:
+            raw_b = payload["briefing_enabled"]
+            enabled = raw_b if isinstance(raw_b, bool) else str(raw_b).strip().lower() not in ("off", "false", "0")
+            fields["briefing_enabled"] = "on" if enabled else "off"
         if payload.get("main_model") is not None:
             if not is_admin(deps.settings, user["id"]):
                 raise HTTPException(status_code=403, detail="⛔ فقط مالک می‌تواند مدل را تغییر دهد")
@@ -165,7 +170,7 @@ def create_webapp(deps: Deps) -> FastAPI:
             if not model_spec:
                 raise HTTPException(status_code=400, detail="نام مدل خالی است")
             message = await on_model_set(deps, model_spec, user["id"])
-            if not message.startswith("✅"):
+            if not message.startswith(("✅", "🤖")):
                 raise HTTPException(status_code=400, detail=message)
         if fields and deps.settings_store is not None:
             await deps.settings_store.set(user["id"], **fields)

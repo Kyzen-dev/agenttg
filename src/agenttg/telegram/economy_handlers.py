@@ -71,5 +71,19 @@ async def apply_successful_payment(deps: Deps, user_id: int, payment) -> str:
         return "⚠️ بستهٔ نامعتبر؛ با پشتیبانی تماس بگیر."
     if deps.credits is None:
         return "⚠️ سامانهٔ اعتبار آماده نیست."
+    # ثبت یکتای پرداخت: اگر تلگرام رویداد successful_payment را دوباره بفرستد،
+    # اعتبار دوباره اضافه نمی‌شود.
+    charge_id = (
+        getattr(payment, "telegram_payment_charge_id", "")
+        or getattr(payment, "provider_payment_charge_id", "")
+        or ""
+    )
+    if charge_id and hasattr(deps.credits, "add_payment_once"):
+        balance, credited = await deps.credits.add_payment_once(
+            user_id, package["credits"], f"stars:{key}:{user_id}:{charge_id}"
+        )
+        if not credited:
+            return f"✅ این پرداخت قبلاً ثبت شده است.\n⭐ موجودی: {balance}"
+        return f"✅ پرداخت انجام شد. {package['credits']} اعتبار اضافه شد.\n⭐ موجودی: {balance}"
     balance = await deps.credits.add(user_id, package["credits"], f"stars:{key}")
     return f"✅ پرداخت انجام شد. {package['credits']} اعتبار اضافه شد.\n⭐ موجودی: {balance}"

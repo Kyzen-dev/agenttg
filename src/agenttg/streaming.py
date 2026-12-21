@@ -14,19 +14,67 @@ logger = logging.getLogger(__name__)
 
 CHUNK_LIMIT = 3900
 
+_MD_FENCE = re.compile(r"```(?:[A-Za-z0-9_+-]+)?\n?([\s\S]*?)```")
 _MD_LINK = re.compile(r"\[([^\]]+)\]\((https?://[^\s)]+)\)")
 _MD_BOLD = re.compile(r"\*\*(.+?)\*\*")
 _MD_ITALIC = re.compile(r"(?<!\*)\*([^*\n]+)\*(?!\*)")
 _MD_CODE = re.compile(r"`([^`\n]+)`")
+_MD_HEADING = re.compile(r"^(#{1,6})\s+(.+)$", re.MULTILINE)
+
+
+def _format_blockquotes(text: str) -> str:
+    """تبدیل خطوط متوالی نقل‌قول (&gt; ...) به تگ <blockquote> تلگرام."""
+    lines = text.split("\n")
+    out: list[str] = []
+    quote_buf: list[str] = []
+
+    def flush() -> None:
+        if quote_buf:
+            out.append("<blockquote>" + "\n".join(quote_buf) + "</blockquote>")
+            quote_buf.clear()
+
+    for line in lines:
+        if line.startswith("&gt; "):
+            quote_buf.append(line[5:])
+        elif line == "&gt;":
+            quote_buf.append("")
+        else:
+            flush()
+            out.append(line)
+    flush()
+    return "\n".join(out)
 
 
 def format_html(text: str) -> str:
-    """قالب‌بندی امن پاسخ مدل برای parse_mode=HTML؛ متن کاربر/وب escape می‌شود."""
+    """قالب‌بندی امن پاسخ مدل برای parse_mode=HTML؛ کد، تیتر، نقل‌قول و لینک‌ها امن تبدیل می‌شوند."""
+    if not text:
+        return ""
+    placeholders: dict[str, str] = {}
+
+    def _stash(html_snippet: str) -> str:
+        token = f"\x00PH{len(placeholders)}\x00"
+        placeholders[token] = html_snippet
+        return token
+
     escaped = escape(text, quote=True)
-    escaped = _MD_CODE.sub(r"<code>\1</code>", escaped)
+    # 1) بلوک‌های کد چندخطی پیش از قوانین inline محافظت شوند
+    escaped = _MD_FENCE.sub(
+        lambda m: _stash(f"<pre><code>{m.group(1).strip(chr(10))}</code></pre>"),
+        escaped,
+    )
+    # 2) کدهای inline نیز از bold/italic محافظت شوند
+    escaped = _MD_CODE.sub(lambda m: _stash(f"<code>{m.group(1)}</code>"), escaped)
+    # 3) تیترهای Markdown به بولد تبدیل شوند
+    escaped = _MD_HEADING.sub(lambda m: f"<b>{m.group(2).strip()}</b>", escaped)
+    # 4) نقل‌قول‌ها
+    escaped = _format_blockquotes(escaped)
+    # 5) فرمت‌های inline
     escaped = _MD_BOLD.sub(r"<b>\1</b>", escaped)
     escaped = _MD_ITALIC.sub(r"<i>\1</i>", escaped)
-    return _MD_LINK.sub(r'<a href="\2">\1</a>', escaped)
+    escaped = _MD_LINK.sub(r'<a href="\2">\1</a>', escaped)
+    for token, html_snippet in placeholders.items():
+        escaped = escaped.replace(token, html_snippet)
+    return escaped
 
 
 def _utf16_len(text: str) -> int:

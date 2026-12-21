@@ -61,8 +61,20 @@ def _seconds_until_next_9am() -> float:
     return max(1.0, (target - now).total_seconds())
 
 
+async def is_briefing_enabled(deps: Deps, user_id: int) -> bool:
+    state_val = deps.user_state.get(user_id, {}).get("briefing_enabled")
+    if state_val is not None:
+        return state_val != "off" and state_val is not False
+    if deps.settings_store is not None:
+        stored = await deps.settings_store.get(user_id)
+        if stored.get("briefing_enabled") == "off":
+            return False
+    return True
+
+
 async def daily_briefing_loop(deps: Deps, bot) -> None:
     while True:
         await asyncio.sleep(_seconds_until_next_9am())
         for user_id in set(deps.settings.bot.admin_ids + deps.settings.bot.allowed_user_ids):
-            await send_briefing(deps, user_id, bot)
+            if await is_briefing_enabled(deps, user_id):
+                await send_briefing(deps, user_id, bot)

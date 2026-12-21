@@ -6,7 +6,15 @@ from pathlib import Path
 
 import aiosqlite
 
-_FIELDS = ("voice_mode", "tts_model", "tts_voice", "language", "persona_name", "persona_tone")
+_FIELDS = (
+    "voice_mode",
+    "tts_model",
+    "tts_voice",
+    "language",
+    "persona_name",
+    "persona_tone",
+    "briefing_enabled",
+)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS user_settings (
@@ -17,6 +25,7 @@ CREATE TABLE IF NOT EXISTS user_settings (
     language TEXT,
     persona_name TEXT,
     persona_tone TEXT,
+    briefing_enabled TEXT,
     updated_at REAL NOT NULL
 );
 """
@@ -46,7 +55,7 @@ class UserSettingsStore:
     async def get(self, user_id: int) -> dict:
         async with aiosqlite.connect(self._db) as db:
             async with db.execute(
-                "SELECT voice_mode, tts_model, tts_voice, language, persona_name, persona_tone "
+                "SELECT voice_mode, tts_model, tts_voice, language, persona_name, persona_tone, briefing_enabled "
                 "FROM user_settings WHERE user_id=?",
                 (user_id,),
             ) as cur:
@@ -64,14 +73,15 @@ class UserSettingsStore:
         async with aiosqlite.connect(self._db) as db:
             await db.execute(
                 "INSERT INTO user_settings "
-                "(user_id, voice_mode, tts_model, tts_voice, language, persona_name, persona_tone, updated_at) "
-                "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET "
+                "(user_id, voice_mode, tts_model, tts_voice, language, persona_name, persona_tone, briefing_enabled, updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET "
                 "voice_mode=COALESCE(excluded.voice_mode, user_settings.voice_mode), "
                 "tts_model=COALESCE(excluded.tts_model, user_settings.tts_model), "
                 "tts_voice=COALESCE(excluded.tts_voice, user_settings.tts_voice), "
                 "language=COALESCE(excluded.language, user_settings.language), "
                 "persona_name=COALESCE(excluded.persona_name, user_settings.persona_name), "
                 "persona_tone=COALESCE(excluded.persona_tone, user_settings.persona_tone), "
+                "briefing_enabled=COALESCE(excluded.briefing_enabled, user_settings.briefing_enabled), "
                 "updated_at=excluded.updated_at",
                 (
                     user_id,
@@ -81,6 +91,7 @@ class UserSettingsStore:
                     values.get("language"),
                     values.get("persona_name"),
                     values.get("persona_tone"),
+                    values.get("briefing_enabled"),
                     now,
                 ),
             )

@@ -50,14 +50,30 @@ def panel_keyboard(username: str | None = None) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([[InlineKeyboardButton("🎛 پنل", url=url)]])
 
 
-def settings_keyboard(voice_mode: str, is_admin: bool = False) -> InlineKeyboardMarkup:
+def settings_keyboard(
+    voice_mode: str,
+    is_admin: bool = False,
+    language: str = "fa",
+    briefing_enabled: bool = True,
+) -> InlineKeyboardMarkup:
+    lang_is_fa = (language or "fa").lower().startswith("fa")
     rows = [
         [
             InlineKeyboardButton(
                 f"🎙 پاسخ صوتی: {VOICE_MODES_FA.get(voice_mode, 'خاموش')} ✓",
                 callback_data=f"set_voice:{_NEXT_VOICE.get(voice_mode, 'auto')}",
             )
-        ]
+        ],
+        [
+            InlineKeyboardButton(
+                f"🌐 زبان پاسخ: {'فارسی ✓' if lang_is_fa else 'English ✓'}",
+                callback_data="set_lang:en" if lang_is_fa else "set_lang:fa",
+            ),
+            InlineKeyboardButton(
+                f"🌅 Briefing روزانه: {'روشن ✓' if briefing_enabled else 'خاموش'}",
+                callback_data="set_briefing:off" if briefing_enabled else "set_briefing:on",
+            ),
+        ],
     ]
     if is_admin:
         rows.append([InlineKeyboardButton("🤖 تغییر مدل", callback_data="nav:model")])

@@ -22,6 +22,7 @@ from telegram.ext import (
 from agenttg.briefing import send_briefing
 from agenttg.config import Settings
 from agenttg.telegram import handlers as h
+from agenttg.telegram.account_handlers import forward_support, send_user_export
 from agenttg.telegram.auth import AuthMiddleware, is_admin
 from agenttg.telegram.document_handlers import on_docs, on_document, on_forgetdoc
 from agenttg.telegram.economy_handlers import (
@@ -68,7 +69,10 @@ from agenttg.telegram.voice_studio_handlers import (
     on_voice_studio_generate,
     on_voice_studio_set,
     on_voice_studio_stt,
+    send_voice_asset,
+    voice_assets_view,
     voice_studio_keyboard,
+    voice_studio_state,
     voice_studio_text,
 )
 from agenttg.telegram.youtube_handlers import (
@@ -94,9 +98,18 @@ BASE_COMMANDS = [
     ("summary", "خلاصهٔ چت گروه"),
     ("stop", "توقف پاسخ"),
     ("memory", "حافظهٔ من"),
+    ("reminders", "یادآورهای من"),
+    ("briefing", "اخبار روزانه"),
+    ("docs", "اسناد من"),
     ("voice", "حالت پاسخ صوتی"),
+    ("tts", "تبدیل متن به صدا"),
     ("buy", "خرید اعتبار"),
     ("balance", "موجودی اعتبار"),
+    ("settings", "تنظیمات"),
+    ("image", "ساخت تصویر"),
+    ("studio", "استودیوی تصویر"),
+    ("export", "خروجی داده‌های من"),
+    ("support", "پشتیبانی و بازخورد"),
     ("terms", "شرایط استفاده"),
     ("privacy", "حریم خصوصی"),
     ("alias", "نام مستعار مخاطب"),
@@ -111,6 +124,23 @@ def commands_for(is_admin: bool) -> list[tuple[str, str]]:
 
 def _start_kb(deps) -> InlineKeyboardMarkup:
     return start_keyboard(deps.settings.webapp.public_url if deps.settings.webapp.enabled else None)
+
+
+async def _settings_keyboard(deps, uid: int) -> InlineKeyboardMarkup:
+    """کیبورد تنظیمات با مقادیر ذخیره‌شدهٔ کاربر (حالت صوتی، زبان، Briefing)."""
+    stored: dict = {}
+    if deps.settings_store is not None:
+        stored = await deps.settings_store.get(uid)
+    state = deps.user_state.get(uid, {})
+    voice_mode = state.get("voice_mode") or stored.get("voice_mode") or h.voice_mode_of(deps, uid)
+    language = state.get("language") or stored.get("language") or "fa"
+    briefing_raw = state.get("briefing_enabled") or stored.get("briefing_enabled")
+    return settings_keyboard(
+        voice_mode,
+        is_admin(deps.settings, uid),
+        language=language,
+        briefing_enabled=briefing_raw != "off",
+    )
 
 
 async def _post_init(app: Application) -> None:
@@ -181,18 +211,47 @@ def _public_page(deps, name: str) -> str:
 
 async def _cmd_terms(update, context):
     deps = context.bot_data["deps"]
-    if not deps.settings.webapp.enabled:
-        await update.message.reply_text("صفحهٔ شرایط در این نصب فعال نیست.")
-        return
-    await update.message.reply_text(f"📜 شرایط استفاده:\n{_public_page(deps, 'terms')}")
+    text = h.TERMS_TEXT
+    if deps.settings.webapp.enabled:
+        text += f"\n\nنسخهٔ وب: {_public_page(deps, 'terms')}"
+    await update.message.reply_text(text)
 
 
 async def _cmd_privacy(update, context):
     deps = context.bot_data["deps"]
-    if not deps.settings.webapp.enabled:
-        await update.message.reply_text("صفحهٔ حریم خصوصی در این نصب فعال نیست.")
+    text = h.PRIVACY_TEXT
+    if deps.settings.webapp.enabled:
+        text += f"\n\nنسخهٔ وب: {_public_page(deps, 'privacy')}"
+    await update.message.reply_text(text)
+
+
+async def _cmd_support(update, context):
+    deps = context.bot_data["deps"]
+    text = await forward_support(
+        deps, context.bot, update.effective_user, " ".join(context.args or [])
+    )
+    await update.message.reply_text(text)
+
+
+async def _cmd_export(update, context):
+    deps = context.bot_data["deps"]
+    if update.effective_chat.type != "private":
+        await update.message.reply_text(
+            "🔒 برای امنیت، خروجی داده‌ها فقط در چت خصوصی با ربات فرستاده می‌شود؛ "
+            "همین دستور را در گفتگوی خصوصی بزن."
+        )
         return
-    await update.message.reply_text(f"🔐 حریم خصوصی:\n{_public_page(deps, 'privacy')}")
+    try:
+        await send_user_export(
+            deps,
+            context.bot,
+            update.effective_chat.id,
+            update.effective_user.id,
+            aliases=context.bot_data.get("aliases"),
+        )
+    except Exception as exc:
+        logger.warning("export failed: %s", exc)
+        await update.message.reply_text("⚠️ ساخت خروجی داده‌ها ممکن نشد؛ کمی بعد دوباره تلاش کن.")
 
 
 async def _cmd_alias(update, context):
@@ -450,7 +509,7 @@ async def _cmd_settings(update, context):
     uid = update.effective_user.id
     await update.message.reply_text(
         h.settings_text(),
-        reply_markup=settings_keyboard(h.voice_mode_of(deps, uid), is_admin(deps.settings, uid)),
+        reply_markup=await _settings_keyboard(deps, uid),
     )
 
 
@@ -527,7 +586,7 @@ async def _cmd_model(update, context):
     deps = context.bot_data["deps"]
     uid = update.effective_user.id
     if not context.args:
-        await update.message.reply_text("فرمت: /model provider:model — مثلاً /model openai:gpt-4o-mini")
+        await update.message.reply_text("فرمت: /model provider:model — مثلاً /model 1xai:gpt-4o-mini")
         return
     await update.message.reply_text(await h.on_model_set(deps, context.args[0], uid))
 
@@ -678,21 +737,64 @@ async def _on_callback(update, context):
         await on_voice_studio(deps, uid, chat_id, context.bot)
     elif data.startswith("vstudio:"):
         key = data.split(":", 1)[1]
+        state = deps.user_state.setdefault(uid, {})
         if key == "history":
-            if not is_admin(deps.settings, uid):
-                await _safe_edit(query, "🕘 تاریخچهٔ صوتی فعلاً فقط برای مالک ربات در دسترس است.", reply_markup=voice_studio_keyboard(deps.user_state[uid]))
-                return
-            await on_history(deps, chat_id, context.bot)
-        else:
-            if key == "stt":
-                await on_voice_studio_stt(deps, uid, context.bot)
-                await _safe_edit(query, "🎙 ویس کوتاه بفرست تا متن آن را نشان دهم.", reply_markup=voice_studio_keyboard(deps.user_state[uid]))
-            elif key == "tts":
-                await on_voice_studio_generate(deps, uid, context.bot)
-                await _safe_edit(query, "🗣 متن فارسی را بفرست تا به صدا تبدیل کنم.", reply_markup=voice_studio_keyboard(deps.user_state[uid]))
+            text, markup = await voice_assets_view(deps, uid)
+            await _safe_edit(query, text, reply_markup=markup)
+        elif key == "regen":
+            studio = voice_studio_state(deps, uid)
+            last_text = studio.get("last_text") or ""
+            if last_text:
+                await on_tts(deps, uid, chat_id, last_text, studio["model"], studio["voice"], context.bot)
+            await _safe_edit(query, voice_studio_text(state), reply_markup=voice_studio_keyboard(state))
+        elif key == "send_stt":
+            transcript = state.pop("last_stt_text", None)
+            if transcript:
+                mode = h.voice_mode_of(deps, uid)
+                final_text = await h.on_text(
+                    deps, chat_id, uid, transcript, context.bot, stream_text=mode != "on"
+                )
+                if final_text and mode in ("on", "auto"):
+                    from agenttg.telegram.voice_handlers import send_voice_reply
+
+                    await send_voice_reply(deps, chat_id, uid, final_text, context.bot)
+                await _safe_edit(
+                    query,
+                    "💬 متن ویس به گفتگو فرستاده شد.",
+                    reply_markup=InlineKeyboardMarkup([back_row()]),
+                )
             else:
-                await on_voice_studio_set(deps, uid, key, context.bot)
-                await _safe_edit(query, voice_studio_text(deps.user_state[uid]), reply_markup=voice_studio_keyboard(deps.user_state[uid]))
+                await _safe_edit(
+                    query,
+                    "🎙 متنی برای ارسال نیست؛ اول از «ویس → متن» یک ویس بفرست.",
+                    reply_markup=voice_studio_keyboard(state),
+                )
+        elif key == "stt":
+            await on_voice_studio_stt(deps, uid, context.bot)
+            await _safe_edit(query, "🎙 ویس کوتاه بفرست تا متن آن را نشان دهم.", reply_markup=voice_studio_keyboard(state))
+        elif key == "tts":
+            await on_voice_studio_generate(deps, uid, context.bot)
+            await _safe_edit(query, "🗣 متن فارسی را بفرست تا به صدا تبدیل کنم.", reply_markup=voice_studio_keyboard(state))
+        else:
+            await on_voice_studio_set(deps, uid, key, context.bot)
+            await _safe_edit(query, voice_studio_text(state), reply_markup=voice_studio_keyboard(state))
+    elif data.startswith("vasset:"):
+        parts = data.split(":", 2)
+        action = parts[1] if len(parts) > 1 else ""
+        asset_id = parts[2] if len(parts) > 2 else ""
+        if action == "play":
+            sent = await send_voice_asset(deps, uid, chat_id, asset_id, context.bot)
+            if not sent:
+                await _safe_edit(
+                    query,
+                    "⚠️ این فایل صوتی پیدا نشد یا حذف شده است.",
+                    reply_markup=InlineKeyboardMarkup([back_row()]),
+                )
+        elif action == "del":
+            if deps.voice_assets is not None:
+                await deps.voice_assets.delete(uid, asset_id)
+            text, markup = await voice_assets_view(deps, uid)
+            await _safe_edit(query, text, reply_markup=markup)
     elif data.startswith("istudio:"):
         key = data.split(":", 1)[1]
         if key == "generate":
@@ -713,10 +815,19 @@ async def _on_callback(update, context):
             "• متن → صدا: /tts متن فارسی",
             reply_markup=voice_choice_keyboard(),
         )
+    elif data == "nav:economy":
+        text, markup = await on_buy(deps, uid)
+        balance = await deps.credits.balance(uid) if deps.credits is not None else 0
+        buy_markup = InlineKeyboardMarkup([*markup.inline_keyboard, back_row()])
+        await _safe_edit(
+            query,
+            f"{text}\n\n⭐ موجودی فعلی: {balance} اعتبار",
+            reply_markup=buy_markup,
+        )
     elif data == "nav:settings":
-        await _safe_edit(query, 
+        await _safe_edit(query,
             h.settings_text(),
-            reply_markup=settings_keyboard(h.voice_mode_of(deps, uid), is_admin(deps.settings, uid)),
+            reply_markup=await _settings_keyboard(deps, uid),
         )
     elif data == "nav:memory":
         text, markup = await h.on_memory_view(deps, uid)
@@ -724,13 +835,32 @@ async def _on_callback(update, context):
     elif data == "nav:help":
         await _safe_edit(query, h.HELP_TEXT, reply_markup=_start_kb(deps))
     elif data == "nav:model":
-        await _safe_edit(query, "برای تغییر مدل بفرست: /model provider:model", reply_markup=InlineKeyboardMarkup([back_row()]))
+        await _safe_edit(query, "برای تغییر مدل بفرست: /model 1xai:gpt-4o-mini", reply_markup=InlineKeyboardMarkup([back_row()]))
     elif data.startswith("set_voice:"):
         mode = data.split(":", 1)[1]
         await h.on_settings_toggle(deps, mode, uid)
-        await _safe_edit(query, 
+        await _safe_edit(query,
             h.settings_text(),
-            reply_markup=settings_keyboard(h.voice_mode_of(deps, uid), is_admin(deps.settings, uid)),
+            reply_markup=await _settings_keyboard(deps, uid),
+        )
+    elif data.startswith("set_lang:"):
+        language = data.split(":", 1)[1]
+        if language in ("fa", "en"):
+            deps.user_state.setdefault(uid, {})["language"] = language
+            if deps.settings_store is not None:
+                await deps.settings_store.set(uid, language=language)
+        await _safe_edit(query,
+            h.settings_text(),
+            reply_markup=await _settings_keyboard(deps, uid),
+        )
+    elif data.startswith("set_briefing:"):
+        value = "off" if data.split(":", 1)[1] == "off" else "on"
+        deps.user_state.setdefault(uid, {})["briefing_enabled"] = value
+        if deps.settings_store is not None:
+            await deps.settings_store.set(uid, briefing_enabled=value)
+        await _safe_edit(query,
+            h.settings_text(),
+            reply_markup=await _settings_keyboard(deps, uid),
         )
     elif data.startswith("forget:"):
         await h.on_forget(deps, data.split(":", 1)[1], uid)
@@ -890,6 +1020,9 @@ def build_application(settings: Settings, deps) -> Application:
     app.add_handler(CommandHandler("terms", _cmd_terms))
     app.add_handler(CommandHandler("privacy", _cmd_privacy))
     app.add_handler(CommandHandler("alias", _cmd_alias))
+    app.add_handler(CommandHandler("support", _cmd_support))
+    app.add_handler(CommandHandler("feedback", _cmd_support))
+    app.add_handler(CommandHandler("export", _cmd_export))
     app.add_handler(CommandHandler("voice", _cmd_voice))
     app.add_handler(CommandHandler("tts", _cmd_tts))
     app.add_handler(CommandHandler("voices", _cmd_voices))

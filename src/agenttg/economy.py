@@ -64,6 +64,37 @@ class CreditStore:
             await db.commit()
         return await self.balance(user_id)
 
+    async def add_payment_once(self, user_id: int, amount: int, reason: str) -> tuple[int, bool]:
+        """ثبت پرداخت فقط یک‌بار بر اساس reason یکتا (مثلاً charge_id تلگرام).
+
+        خروجی: (موجودی جدید، آیا همین حالا اعتبار اضافه شد؟)
+        """
+        async with aiosqlite.connect(self._db) as db:
+            await db.execute("PRAGMA busy_timeout=10000")
+            await db.execute("BEGIN IMMEDIATE")
+            try:
+                async with db.execute(
+                    "SELECT 1 FROM ledger WHERE reason=? LIMIT 1", (reason,)
+                ) as cur:
+                    exists = await cur.fetchone() is not None
+                if exists:
+                    await db.rollback()
+                    return await self.balance(user_id), False
+                await db.execute(
+                    "INSERT INTO balances (user_id, credits) VALUES (?,?) "
+                    "ON CONFLICT(user_id) DO UPDATE SET credits = credits + excluded.credits",
+                    (user_id, amount),
+                )
+                await db.execute(
+                    "INSERT INTO ledger (user_id, delta, reason, ts) VALUES (?,?,?,?)",
+                    (user_id, amount, reason, time.time()),
+                )
+                await db.commit()
+            except Exception:
+                await db.rollback()
+                raise
+        return await self.balance(user_id), True
+
     async def spend(self, user_id: int, amount: int, reason: str) -> bool:
         if amount <= 0:
             return True
