@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import os
 
 from langchain.mcp import MCPAdapter
 from langchain_core.tools import BaseTool
@@ -42,6 +43,21 @@ def select_personal_tools(tools):
             tool.name = f"{PERSONAL_TOOL_PREFIX}{tool.name}"
             selected.append(tool)
     return selected
+
+
+def _connection_with_env(connection: dict) -> dict:
+    """محیط پروسهٔ اصلی (توکن‌ها و …) را به پروسهٔ فرعی stdio پاس بده.
+
+    آداپتور MCP به‌صورت پیش‌فرض فقط یک محیط حداقلی می‌فرستد و سرورهایی مثل
+    telegram-actions که configشان به ${BOT_TOKEN} نیاز دارد بالا نمی‌آیند.
+    مقادیر صریحِ env در config سرور (اگر باشد) بر محیط ارثی مقدم است.
+    """
+    conn = dict(connection)
+    if conn.get("url"):
+        return conn  # سرور HTTP راه دور؛ env پروسه لازم نیست
+    inherited = conn.get("env") or {}
+    conn["env"] = {**os.environ, **{str(k): str(v) for k, v in inherited.items()}}
+    return conn
 
 
 async def _list_server_tools(name: str, connection: dict):
@@ -93,7 +109,9 @@ async def load_mcp_tools(
     tools: list[BaseTool] = []
     for name, connection in mcp_servers.items():
         try:
-            server_tools = await asyncio.wait_for(_list_server_tools(name, connection), timeout=25)
+            server_tools = await asyncio.wait_for(
+                _list_server_tools(name, _connection_with_env(connection)), timeout=25
+            )
         except Exception as exc:
             logger.warning("MCP server %s failed to load (skipped): %s", name, exc)
             continue
