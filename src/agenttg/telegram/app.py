@@ -6,7 +6,7 @@ import logging
 
 from telegram import BotCommand, BotCommandScopeChat, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ChatAction
-from telegram.error import BadRequest
+from telegram.error import BadRequest, TelegramError
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -55,6 +55,11 @@ from agenttg.telegram.image_handlers import (
     on_image_edit_request,
     on_istudio_generate,
     on_istudio_set,
+    image_gallery_view,
+    on_istudio_styletransfer,
+    picker_keyboard,
+    picker_text,
+    send_image_asset,
     on_pending_image,
     on_studio,
     on_studio_generate,
@@ -696,7 +701,14 @@ async def _on_photo(update, context):
     await tg_file.download_to_drive(path)
     state.pop("awaiting_image_edit", None)
     try:
-        await on_image_edit(deps, uid, update.effective_chat.id, path.read_bytes(), update.message.caption or "", context.bot)
+        await on_image_edit(
+        deps,
+        uid,
+        update.effective_chat.id,
+        path.read_bytes(),
+        (update.message.caption or "").strip() or state.pop("image_edit_preset", None) or "",
+        context.bot,
+    )
     finally:
         path.unlink(missing_ok=True)
 async def _on_document(update, context):
@@ -920,10 +932,15 @@ async def _on_text(update, context):
     await h.on_text(deps, update.effective_chat.id, update.effective_user.id, text, context.bot)
 
 
-async def _safe_edit(query, text: str, reply_markup=None) -> None:
-    """ویرایش امن منوها؛ ویرایش بدون تغییر یا پیام حذف‌شده در تلگرام no-op است."""
+async def _safe_edit(query, text: str, reply_markup=None) -> bool:
+    """ویرایش امن منوها؛ موفقیت را برمی‌گرداند تا فراخواننده بتواند پیام تازه بفرستد.
+
+    روی «تغییر نکرده» فقط کیبورد را جداگانه اعمال می‌کند؛ روی خطاهای شبکه/تلگرام
+    به‌جای پرتاب خطا False برمی‌گرداند تا مسیرهای بازگشت گیر نکنند.
+    """
     try:
         await query.edit_message_text(text, reply_markup=reply_markup)
+        return True
     except BadRequest as exc:
         message = str(exc).lower()
         ignored = (
@@ -936,6 +953,16 @@ async def _safe_edit(query, text: str, reply_markup=None) -> None:
         )
         if not any(token in message for token in ignored):
             raise
+        if reply_markup is not None:
+            try:
+                await query.edit_message_reply_markup(reply_markup=reply_markup)
+                return True
+            except Exception as exc2:
+                logger.debug("markup-only edit failed: %s", exc2)
+        return False
+    except TelegramError as exc:
+        logger.debug("menu edit failed: %s", exc)
+        return False
 
 
 async def _on_callback(update, context):
@@ -957,7 +984,11 @@ async def _on_callback(update, context):
                 reply_markup=panel_keyboard(getattr(context.bot, "username", None)),
             )
         else:
-            await _safe_edit(query, h.START_TEXT, reply_markup=_start_kb(deps))
+            edited = await _safe_edit(query, h.START_TEXT, reply_markup=_start_kb(deps))
+            if not edited:
+                await context.bot.send_message(
+                    chat_id, h.START_TEXT, reply_markup=_start_kb(deps)
+                )
     elif data == "nav:home_send":
         # پیام جدید بفرست تا متن پاسخ اصلی حفظ شود و کاربر برای برگشت گم نشود
         if chat_id > 0:
@@ -1158,6 +1189,25 @@ async def _on_callback(update, context):
                 await deps.voice_assets.delete(uid, asset_id)
             text, markup = await voice_assets_view(deps, uid)
             await _safe_edit(query, text, reply_markup=markup)
+    elif data.startswith("imgallery:"):
+        key = data.split(":", 1)[1]
+        if key == "open":
+            gallery_text, gallery_markup = await image_gallery_view(deps, uid)
+            await _safe_edit(query, gallery_text, reply_markup=gallery_markup)
+        elif key.startswith("view:"):
+            sent = await send_image_asset(deps, uid, chat_id, key.split(":", 1)[1], context.bot)
+            if not sent:
+                await _safe_edit(
+                    query,
+                    "⚠️ این تصویر پیدا نشد یا حذف شده است.",
+                    reply_markup=InlineKeyboardMarkup([back_row()]),
+                )
+        elif key.startswith("del:"):
+            assets = getattr(deps, "image_assets", None)
+            if assets is not None:
+                await assets.delete(uid, key.split(":", 1)[1])
+            gallery_text, gallery_markup = await image_gallery_view(deps, uid)
+            await _safe_edit(query, gallery_text, reply_markup=gallery_markup)
     elif data.startswith("istudio:"):
         key = data.split(":", 1)[1]
         if key == "generate":
@@ -1166,6 +1216,22 @@ async def _on_callback(update, context):
         elif key == "edit":
             await on_image_edit_request(deps, uid, context.bot)
             await _safe_edit(query, "🖼 عکست را بفرست و در caption بگو چطور ویرایش کنم.", reply_markup=InlineKeyboardMarkup([back_row()]))
+        elif key == "styletransfer":
+            await on_istudio_styletransfer(deps, uid)
+            await _safe_edit(
+                query,
+                "🎭 عکست را بفرست تا با سبک و نور منتخب استودیو بازطراحی‌اش کنم؛ سوژه و ترکیب حفظ می‌شود. (برای ویرایش دلخواه، در کپشن عکس بنویس چه می‌خواهی.)",
+                reply_markup=InlineKeyboardMarkup([back_row()]),
+            )
+        elif key == "home":
+            state = deps.user_state.setdefault(uid, {}).get("studio", DEFAULT_STUDIO)
+            await _safe_edit(query, istudio_text(state), reply_markup=istudio_keyboard(state))
+        elif key.startswith("pick:"):
+            field = key.split(":", 1)[1]
+            studio_state = deps.user_state.setdefault(uid, {}).get("studio", DEFAULT_STUDIO)
+            await _safe_edit(
+                query, picker_text(field), reply_markup=picker_keyboard(studio_state, field)
+            )
         else:
             await on_istudio_set(deps, uid, key, context.bot)
             state = deps.user_state.setdefault(uid, {}).get("studio", DEFAULT_STUDIO)

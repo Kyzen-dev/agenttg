@@ -157,6 +157,7 @@ class Deps:
     voice_assets: Any = None
     usage_store: Any = None
     feedback: Any = None
+    image_assets: Any = None
     vision_graph: Any = None
     model_graphs: dict[str, Any] = field(default_factory=dict)
     model_cache_lock: asyncio.Lock = field(default_factory=asyncio.Lock)

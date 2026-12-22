@@ -16,7 +16,12 @@ logger = logging.getLogger(__name__)
 
 MAX_CHARS = 8000
 MAX_BYTES = 2_000_000
-_UA = {"User-Agent": "AgentTg/0.1 (+https://github.com/agenttg)"}
+_UA = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+    )
+}
 _FAIL = "🔗 صفحه باز نشد: {reason}. لطفاً لینک را بررسی کنید."
 
 

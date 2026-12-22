@@ -1,7 +1,10 @@
 """Telegram image handlers + cinematic image studio."""
 from __future__ import annotations
 
+import logging
+import random
 from io import BytesIO
+from pathlib import Path
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
@@ -11,13 +14,30 @@ from agenttg.images.prompt_engineering import engineer_image_prompt
 from agenttg.telegram.keyboards import back_row
 from agenttg.telegram.progress import ProgressCard
 
-GENRES = ["cinematic", "anime", "product", "minimal"]
-GENRE_FA = {"cinematic": "سینمایی", "anime": "انیمه", "product": "محصول", "minimal": "مینیمال"}
-LIGHTS = ["golden", "neon", "moody"]
-LIGHT_FA = {"golden": "نور طلایی", "neon": "نئون", "moody": "نور دراماتیک"}
-ASPECTS = ["1:1", "9:16", "16:9"]
-SIZES = {"1:1": "1024x1024", "9:16": "1024x1536", "16:9": "1536x1024"}
-DEFAULT_STUDIO = {"genre": "cinematic", "light": "golden", "aspect": "1:1", "n": 1}
+logger = logging.getLogger(__name__)
+
+GENRES = [
+    "cinematic", "anime", "product", "minimal", "oil-painting", "watercolor",
+    "3d-render", "portrait-photo", "fantasy", "neon-punk", "pixel-art", "comic",
+]
+GENRE_FA = {
+    "cinematic": "سینمایی", "anime": "انیمه", "product": "محصول", "minimal": "مینیمال",
+    "oil-painting": "نقاشی رنگ‌روغن", "watercolor": "آبرنگ", "3d-render": "رندر سه‌بعدی",
+    "portrait-photo": "عکاسی پرتره", "fantasy": "فانتزی", "neon-punk": "نئون‌پانک",
+    "pixel-art": "پیکسل‌آرت", "comic": "کمیک",
+}
+LIGHTS = ["golden", "neon", "moody", "natural", "studio", "sunset", "night"]
+LIGHT_FA = {
+    "golden": "نور طلایی", "neon": "نئون", "moody": "نور دراماتیک",
+    "natural": "نور طبیعی", "studio": "نور استودیویی", "sunset": "غروب آفتاب",
+    "night": "نور شبانه",
+}
+ASPECTS = ["1:1", "9:16", "16:9", "4:5", "3:4"]
+SIZES = {
+    "1:1": "1024x1024", "9:16": "1024x1536", "16:9": "1536x1024",
+    "4:5": "1024x1280", "3:4": "1152x1536",
+}
+DEFAULT_STUDIO = {"genre": "cinematic", "light": "golden", "aspect": "1:1", "n": 1, "enhance": True}
 
 
 def _state(deps: Deps, user_id: int) -> dict:
@@ -33,12 +53,15 @@ def _studio(s: dict) -> dict:
 
 def studio_text(state: dict) -> str:
     s = _studio(state["studio"])
+    enhance = "روشن ✓" if s.get("enhance", True) else "خاموش"
     return (
-        "🎬 استودیو تصویر سینمایی\n\n"
-        f"ژانر: {GENRE_FA[s['genre']]}\n"
-        f"نورپردازی: {LIGHT_FA[s['light']]}\n"
-        f"نسبت: {s['aspect']} · تعداد: {s['n']}\n\n"
-        "همین تنظیمات را دکمهها تغییر میدهند، سپس «بساز» را بزن و فقط توصیفت را بنویس."
+        "🎬 استودیوی تصویر\n\n"
+        f"🎨 سبک: {GENRE_FA[s['genre']]}\n"
+        f"💡 نورپردازی: {LIGHT_FA[s['light']]}\n"
+        f"📐 نسبت تصویر: {s['aspect']} · 🔢 تعداد: {s['n']}\n"
+        f"✨ بهبود پرامپت: {enhance}\n\n"
+        "سبک، نور و نسبت را با دکمه انتخاب کن، «بساز» را بزن و فقط توصیفت را بنویس؛ "
+        "یا عکست را برای ویرایش/بازطراحی بفرست."
     )
 
 
@@ -48,14 +71,25 @@ def istudio_text(state: dict) -> str:
 
 def studio_keyboard(state: dict) -> InlineKeyboardMarkup:
     s = _studio(state["studio"])
+    enhance = "روشن ✓" if s.get("enhance", True) else "خاموش"
     return InlineKeyboardMarkup(
         [
-            [InlineKeyboardButton(f"ژانر: {GENRE_FA[s['genre']]}", callback_data="studio:genre")],
-            [InlineKeyboardButton(f"نور: {LIGHT_FA[s['light']]}", callback_data="studio:light")],
-            [InlineKeyboardButton(f"نسبت: {s['aspect']}", callback_data="studio:aspect")],
-            [InlineKeyboardButton(f"تعداد: {s['n']}", callback_data="istudio:n")],
             [InlineKeyboardButton("🎬 بساز", callback_data="istudio:generate")],
+            [
+                InlineKeyboardButton(f"🎨 سبک: {GENRE_FA[s['genre']]}", callback_data="istudio:pick:genre"),
+                InlineKeyboardButton(f"💡 نور: {LIGHT_FA[s['light']]}", callback_data="istudio:pick:light"),
+            ],
+            [
+                InlineKeyboardButton(f"📐 نسبت: {s['aspect']}", callback_data="istudio:pick:aspect"),
+                InlineKeyboardButton(f"🔢 تعداد: {s['n']}", callback_data="istudio:pick:n"),
+            ],
+            [InlineKeyboardButton(f"✨ بهبود پرامپت: {enhance}", callback_data="istudio:enhance")],
+            [
+                InlineKeyboardButton("🎲 سورپرایز من", callback_data="istudio:surprise"),
+                InlineKeyboardButton("🖼 گالری من", callback_data="imgallery:open"),
+            ],
             [InlineKeyboardButton("🖼 ویرایش عکس من", callback_data="istudio:edit")],
+            [InlineKeyboardButton("🎭 بازطراحی عکس با سبک منتخب", callback_data="istudio:styletransfer")],
             [InlineKeyboardButton("🏠 بازگشت", callback_data="nav:start")],
         ]
     )
@@ -79,6 +113,27 @@ def _apply_studio_set(studio: dict, key: str, value: str | None = None) -> None:
         studio["light"] = LIGHTS[(LIGHTS.index(studio["light"]) + 1) % len(LIGHTS)]
     elif key == "aspect":
         studio["aspect"] = ASPECTS[(ASPECTS.index(studio["aspect"]) + 1) % len(ASPECTS)]
+    elif key == "enhance":
+        studio["enhance"] = not studio.get("enhance", True)
+    elif key == "surprise":
+        studio["genre"] = random.choice(GENRES)
+        studio["light"] = random.choice(LIGHTS)
+        studio["aspect"] = random.choice(ASPECTS)
+    elif key.startswith("set:"):
+        parts = key.split(":", 2)
+        if len(parts) == 3:
+            field, value = parts[1], parts[2]
+            if field == "genre" and value in GENRES:
+                studio["genre"] = value
+            elif field == "light" and value in LIGHTS:
+                studio["light"] = value
+            elif field == "aspect" and value in ASPECTS:
+                studio["aspect"] = value
+            elif field == "n":
+                try:
+                    studio["n"] = max(1, min(4, int(value)))
+                except ValueError:
+                    pass
     elif value in GENRES + LIGHTS + ASPECTS:
         if value in GENRES:
             studio["genre"] = value
@@ -107,7 +162,7 @@ async def on_studio_generate(deps: Deps, user_id: int, bot) -> None:
     state = _state(deps, user_id)
     state["awaiting_image"] = True
     state.pop("awaiting_tts", None)
-    state["image_engineered"] = True
+    state["image_engineered"] = bool(_studio(state["studio"]).get("enhance", True))
 
 
 async def on_istudio_generate(deps: Deps, user_id: int, bot) -> None:
@@ -124,7 +179,105 @@ async def _enhance_prompt(prompt: str, genre: str, light: str, aspect: str, sett
 
 
 async def on_image_edit_request(deps: Deps, user_id: int, bot) -> None:
-    deps.user_state.setdefault(user_id, {})["awaiting_image_edit"] = True
+    state = deps.user_state.setdefault(user_id, {})
+    state.pop("image_edit_preset", None)
+    state["awaiting_image_edit"] = True
+
+
+async def on_istudio_styletransfer(deps: Deps, user_id: int) -> None:
+    """بازطراحی عکس ورودی با سبک/نور منتخب استودیو (بدون نیاز به نوشتن کپشن)."""
+    state = _state(deps, user_id)
+    studio = state["studio"]
+    state["awaiting_image_edit"] = True
+    state.pop("awaiting_tts", None)
+    state.pop("awaiting_image", None)
+    state["image_edit_preset"] = (
+        f"Restyle this photo into a {studio['genre']} style image with "
+        f"{studio['light']} lighting; keep the original subject and composition unchanged."
+    )
+
+
+_PICKERS: dict[str, tuple[str, list[str], dict[str, str]]] = {
+    "genre": ("🎨 سبک تصویر", GENRES, GENRE_FA),
+    "light": ("💡 نورپردازی", LIGHTS, LIGHT_FA),
+    "aspect": ("📐 نسبت تصویر", ASPECTS, {}),
+    "n": ("🔢 تعداد تصاویر", ["1", "2", "3", "4"], {}),
+}
+
+
+def picker_text(field: str) -> str:
+    title = _PICKERS.get(field, ("انتخاب", [], {}))[0]
+    return f"{title}\n\nیکی را انتخاب کن:"
+
+
+def picker_keyboard(studio: dict, field: str) -> InlineKeyboardMarkup:
+    s = _studio(studio)
+    _, values, labels = _PICKERS.get(field, ("انتخاب", [], {}))
+    current = {
+        "genre": s["genre"],
+        "light": s["light"],
+        "aspect": s["aspect"],
+        "n": str(s["n"]),
+    }.get(field, "")
+    rows: list[list[InlineKeyboardButton]] = []
+    per_row = 4 if field == "n" else 2
+    for i in range(0, len(values), per_row):
+        row = []
+        for value in values[i : i + per_row]:
+            label = labels.get(value, value)
+            mark = "✓ " if value == current else ""
+            row.append(
+                InlineKeyboardButton(
+                    f"{mark}{label}", callback_data=f"istudio:set:{field}:{value}"
+                )
+            )
+        rows.append(row)
+    rows.append([InlineKeyboardButton("🎛 بازگشت به استودیو", callback_data="istudio:home")])
+    return InlineKeyboardMarkup(rows)
+
+
+async def image_gallery_view(deps: Deps, user_id: int) -> tuple[str, InlineKeyboardMarkup]:
+    """گالری تصاویر کاربر: فهرست آخرین‌ها با دکمهٔ مشاهده و حذف."""
+    assets = getattr(deps, "image_assets", None)
+    rows = await assets.list(user_id, limit=8) if assets is not None else []
+    if not rows:
+        return (
+            "🖼 گالری من\n\nهنوز تصویری نساخته‌ای؛ از استودیو اولین تصویرت را بساز.",
+            InlineKeyboardMarkup(
+                [
+                    [InlineKeyboardButton("🎛 استودیو", callback_data="istudio:home")],
+                    back_row(),
+                ]
+            ),
+        )
+    lines = ["🖼 گالری من — آخرین تصاویر:", ""]
+    buttons: list[list[InlineKeyboardButton]] = []
+    for idx, row in enumerate(rows, 1):
+        snippet = (row["prompt"] or "").strip().replace("\n", " ")[:36]
+        genre_label = GENRE_FA.get(row["genre"], row["genre"] or "—")
+        lines.append(f"{idx}. {snippet} · {genre_label} · {row['aspect']}")
+        buttons.append(
+            [
+                InlineKeyboardButton(f"👁 مشاهدهٔ #{idx}", callback_data=f"imgallery:view:{row['id']}"),
+                InlineKeyboardButton("🗑", callback_data=f"imgallery:del:{row['id']}"),
+            ]
+        )
+    buttons.append([InlineKeyboardButton("🎛 استودیو", callback_data="istudio:home")])
+    buttons.append(back_row())
+    return "\n".join(lines), InlineKeyboardMarkup(buttons)
+
+
+async def send_image_asset(deps: Deps, user_id: int, chat_id: int, asset_id: str, bot) -> bool:
+    assets = getattr(deps, "image_assets", None)
+    if assets is None:
+        return False
+    asset = await assets.get(user_id, asset_id)
+    if asset is None or not Path(asset["path"]).exists():
+        return False
+    data = await asyncio.to_thread(Path(asset["path"]).read_bytes)
+    caption = f"🖼 {(asset['prompt'] or '')[:200]}"
+    await bot.send_photo(chat_id, BytesIO(data), caption=caption)
+    return True
 
 
 def _back_markup() -> InlineKeyboardMarkup:
@@ -144,6 +297,7 @@ def _result_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [
             [InlineKeyboardButton("🔁 دوباره", callback_data="istudio:generate"), InlineKeyboardButton("🎛 استودیو", callback_data="studio:open")],
+            [InlineKeyboardButton("🖼 گالری من", callback_data="imgallery:open")],
             back_row(),
         ]
     )
@@ -205,6 +359,14 @@ async def on_image_edit(deps: Deps, user_id: int, chat_id: int, image: bytes, pr
                 caption=f"🖼 ویرایش: {prompt[:120]}\n{i + 1}/{len(images)}",
                 reply_markup=markup,
             )
+            assets = getattr(deps, "image_assets", None)
+            if assets is not None:
+                try:
+                    await assets.add(
+                        user_id, png, prompt, studio["genre"], studio["light"], studio["aspect"], "edit"
+                    )
+                except Exception as exc:
+                    logger.warning("image asset save failed: %s", exc)
         await card.done("🖼 ویرایش تمام شد")
     except ImageError as exc:
         if charged:
@@ -312,6 +474,12 @@ async def on_image(
                 caption=f"🎬 {prompt[:120]}\n{GENRE_FA[genre]} · {LIGHT_FA[light]} · {aspect} · {i + 1}/{len(images)}",
                 reply_markup=markup,
             )
+            assets = getattr(deps, "image_assets", None)
+            if assets is not None:
+                try:
+                    await assets.add(user_id, png, prompt, genre, light, aspect, "generate")
+                except Exception as exc:
+                    logger.warning("image asset save failed: %s", exc)
         await card.done("🎬 تصویر آماده شد")
     except ImageError as exc:
         if charged:

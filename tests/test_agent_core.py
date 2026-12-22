@@ -1,4 +1,5 @@
 ﻿from langchain_core.language_models.chat_models import BaseChatModel
+import jdatetime
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langgraph.checkpoint.memory import InMemorySaver
@@ -54,7 +55,9 @@ async def test_tool_roundtrip_datetime(settings):
     config, context = _cfg()
     result = await graph.ainvoke({"messages": [HumanMessage("امروز چندمه؟")]}, config=config, context=context)
     assert result["messages"][-1].content == "امروز پنجشنبه است"
-    assert any(isinstance(m, ToolMessage) and "آذر" in m.content for m in result["messages"])
+    today_j = jdatetime.date.today()
+    month_name = today_j.j_months_fa[today_j.month - 1]
+    assert any(isinstance(m, ToolMessage) and month_name in m.content for m in result["messages"])
 
 
 async def test_thread_continuity(settings):

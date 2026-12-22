@@ -20,6 +20,7 @@ from agenttg.memory import MemoryStore
 from agenttg.reminders import ReminderStore, reminder_scheduler_loop, reminders_db_path
 from agenttg.telegram.app import build_application, initialize_runtime
 from agenttg.feedback import FeedbackStore
+from agenttg.images.assets import ImageAssetStore
 from agenttg.usage import UsageStore
 from agenttg.user_settings import UserSettingsStore
 from agenttg.voice.assets import VoiceAssetStore
@@ -52,6 +53,11 @@ async def build_deps(settings: Settings) -> Deps:
         Path(settings.db.sqlite_path).parent / "voice-assets",
     )
     await voice_assets.setup()
+    image_assets = ImageAssetStore(
+        Path(settings.db.sqlite_path).parent / "image_assets.db",
+        Path(settings.db.sqlite_path).parent / "images",
+    )
+    await image_assets.setup()
     usage_store = UsageStore(Path(settings.db.sqlite_path).parent / "usage.db")
     await usage_store.setup()
     await usage_store.prune()
@@ -70,6 +76,7 @@ async def build_deps(settings: Settings) -> Deps:
         voice_assets=voice_assets,
         usage_store=usage_store,
         feedback=feedback_store,
+        image_assets=image_assets,
         vision_graph=vision_graph,
         resources=[saver_cm, store_cm],
     )

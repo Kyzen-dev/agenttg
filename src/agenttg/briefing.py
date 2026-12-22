@@ -11,7 +11,7 @@ from telegram import InlineKeyboardMarkup
 
 from agenttg.agent import Deps
 from agenttg.telegram.keyboards import back_row
-from agenttg.tools.web_search import web_search_tool
+from agenttg.tools.web_search import _UNAVAILABLE, web_search_tool
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +83,11 @@ async def build_briefing(deps: Deps, user_id: int) -> str:
         lines.append("یادآور امروز نداری.")
     try:
         news = await web_search_tool(deps.settings.tools).ainvoke({"query": "آخرین اخبار هوش مصنوعی امروز", "max_results": 3})
-        lines += ["", "🤖 تازه‌ترین اخبار AI:", news[:1800]]
+        news_text = str(news or "").strip()
+        if not news_text or news_text == _UNAVAILABLE or news_text == "نتیجه‌ای یافت نشد.":
+            lines += ["", "🤖 تازه‌ترین اخبار AI:", "امروز در دسترس نیست؛ کمی بعد دوباره تلاش کن."]
+        else:
+            lines += ["", "🤖 تازه‌ترین اخبار AI:", news_text[:1800]]
     except Exception as exc:
         logger.warning("briefing news search failed: %s", exc)
         lines += ["", "اخبار امروز در دسترس نیست."]

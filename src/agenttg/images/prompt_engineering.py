@@ -10,8 +10,29 @@ from agenttg.models_registry import build_utility_model
 
 logger = logging.getLogger(__name__)
 
-GENRE_FA = {"cinematic": "سینمایی", "anime": "انیمه", "product": "محصول", "minimal": "مینیمال"}
-LIGHT_FA = {"golden": "نور طلایی", "neon": "نئون", "moody": "نور دراماتیک"}
+GENRE_FA = {
+    "cinematic": "سینمایی",
+    "anime": "انیمه",
+    "product": "محصول",
+    "minimal": "مینیمال",
+    "oil-painting": "نقاشی رنگ‌روغن",
+    "watercolor": "آبرنگ",
+    "3d-render": "رندر سه‌بعدی",
+    "portrait-photo": "عکاسی پرتره",
+    "fantasy": "فانتزی",
+    "neon-punk": "نئون‌پانک",
+    "pixel-art": "پیکسل‌آرت",
+    "comic": "کمیک",
+}
+LIGHT_FA = {
+    "golden": "نور طلایی",
+    "neon": "نئون",
+    "moody": "نور دراماتیک",
+    "natural": "نور طبیعی",
+    "studio": "نور استودیویی",
+    "sunset": "غروب آفتاب",
+    "night": "نور شبانه",
+}
 SYSTEM = (
     "You are a professional image prompt engineer. Rewrite the user's short idea into one compact "
     "English brief containing: subject, composition, lighting, lens, palette, quality constraints. "

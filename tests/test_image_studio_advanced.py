@@ -34,7 +34,7 @@ def test_istudio_keyboard_and_prefs(settings):
     state = deps.user_state.setdefault(111, {}).setdefault("image_studio", {"genre": "cinematic", "light": "golden", "aspect": "1:1", "n": 1})
     kb = istudio_keyboard(state)
     labels = [b.text for row in kb.inline_keyboard for b in row]
-    assert any("ژانر" in t for t in labels)
+    assert any("سبک" in t for t in labels)
     assert any("تعداد" in t for t in labels)
     assert "سینمایی" in istudio_text(state)
 
