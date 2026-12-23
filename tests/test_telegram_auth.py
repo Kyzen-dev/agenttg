@@ -55,3 +55,34 @@ async def test_middleware_allows_member(settings):
     update = FakeUpdate(222)
     await mw(update, None)
     assert update.message.replies == []
+
+
+async def test_middleware_touches_private_users_once_and_skips_groups(settings):
+    touched = []
+
+    async def touch(uid):
+        touched.append(uid)
+
+    mw = AuthMiddleware(settings, user_touch=touch)
+    await mw(FakeUpdate(222), None)
+    await mw(FakeUpdate(222), None)
+    assert touched == [222]
+
+    group_update = FakeUpdate(111)
+    group_update.effective_chat.type = "group"
+    await AuthMiddleware(settings, user_touch=touch)(group_update, None)
+    assert touched == [222]
+
+
+async def test_middleware_touch_failure_does_not_block_update(settings):
+    calls = []
+
+    async def flaky_touch(uid):
+        calls.append(uid)
+        if len(calls) == 1:
+            raise RuntimeError("db busy")
+
+    mw = AuthMiddleware(settings, user_touch=flaky_touch)
+    await mw(FakeUpdate(222), None)
+    await mw(FakeUpdate(222), None)
+    assert calls == [222, 222]

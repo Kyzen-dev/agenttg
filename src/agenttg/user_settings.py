@@ -14,6 +14,9 @@ _FIELDS = (
     "persona_name",
     "persona_tone",
     "briefing_enabled",
+    "briefing_sections",
+    "briefing_news_count",
+    "briefing_city",
     "model_spec",
 )
 
@@ -27,6 +30,9 @@ CREATE TABLE IF NOT EXISTS user_settings (
     persona_name TEXT,
     persona_tone TEXT,
     briefing_enabled TEXT,
+    briefing_sections TEXT,
+    briefing_news_count TEXT,
+    briefing_city TEXT,
     model_spec TEXT,
     updated_at REAL NOT NULL
 );
@@ -40,6 +46,14 @@ CREATE TABLE IF NOT EXISTS blocked_users (
 );
 """
 
+_KNOWN_SCHEMA = """
+CREATE TABLE IF NOT EXISTS known_users (
+    user_id INTEGER PRIMARY KEY,
+    first_seen REAL NOT NULL,
+    last_seen REAL NOT NULL
+);
+"""
+
 
 class UserSettingsStore:
     def __init__(self, db_path: str | Path) -> None:
@@ -50,7 +64,7 @@ class UserSettingsStore:
         async with aiosqlite.connect(self._db) as db:
             await db.execute("PRAGMA journal_mode=WAL")
             await db.execute("PRAGMA busy_timeout=10000")
-            await db.executescript(_SCHEMA + _BLOCKED_SCHEMA)
+            await db.executescript(_SCHEMA + _BLOCKED_SCHEMA + _KNOWN_SCHEMA)
             async with db.execute("PRAGMA table_info(user_settings)") as cur:
                 columns = {row[1] for row in await cur.fetchall()}
             for column in _FIELDS:
@@ -65,8 +79,7 @@ class UserSettingsStore:
     async def get(self, user_id: int) -> dict:
         async with aiosqlite.connect(self._db) as db:
             async with db.execute(
-                "SELECT voice_mode, tts_model, tts_voice, language, persona_name, persona_tone, briefing_enabled, model_spec "
-                "FROM user_settings WHERE user_id=?",
+                f"SELECT {', '.join(_FIELDS)} FROM user_settings WHERE user_id=?",
                 (user_id,),
             ) as cur:
                 row = await cur.fetchone()
@@ -80,34 +93,36 @@ class UserSettingsStore:
         if not values:
             return
         now = time.time()
+        placeholders = ",".join("?" for _ in _FIELDS)
+        updates = ", ".join(
+            f"{col}=COALESCE(excluded.{col}, user_settings.{col})" for col in _FIELDS
+        )
         async with aiosqlite.connect(self._db) as db:
             await db.execute(
-                "INSERT INTO user_settings "
-                "(user_id, voice_mode, tts_model, tts_voice, language, persona_name, persona_tone, briefing_enabled, model_spec, updated_at) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET "
-                "voice_mode=COALESCE(excluded.voice_mode, user_settings.voice_mode), "
-                "tts_model=COALESCE(excluded.tts_model, user_settings.tts_model), "
-                "tts_voice=COALESCE(excluded.tts_voice, user_settings.tts_voice), "
-                "language=COALESCE(excluded.language, user_settings.language), "
-                "persona_name=COALESCE(excluded.persona_name, user_settings.persona_name), "
-                "persona_tone=COALESCE(excluded.persona_tone, user_settings.persona_tone), "
-                "briefing_enabled=COALESCE(excluded.briefing_enabled, user_settings.briefing_enabled), "
-                "model_spec=COALESCE(excluded.model_spec, user_settings.model_spec), "
-                "updated_at=excluded.updated_at",
-                (
-                    user_id,
-                    values.get("voice_mode"),
-                    values.get("tts_model"),
-                    values.get("tts_voice"),
-                    values.get("language"),
-                    values.get("persona_name"),
-                    values.get("persona_tone"),
-                    values.get("briefing_enabled"),
-                    values.get("model_spec"),
-                    now,
-                ),
+                f"INSERT INTO user_settings (user_id, {', '.join(_FIELDS)}, updated_at) "
+                f"VALUES (?,{placeholders},?) ON CONFLICT(user_id) DO UPDATE SET "
+                f"{updates}, updated_at=excluded.updated_at",
+                (user_id, *(values.get(col) for col in _FIELDS), now),
             )
             await db.commit()
+
+    async def touch_user(self, user_id: int) -> None:
+        """ثبت کاربری که در چت خصوصی با ربات تعامل داشته (برای ارسال Briefing روزانه)."""
+        now = time.time()
+        async with aiosqlite.connect(self._db) as db:
+            await db.execute("PRAGMA busy_timeout=10000")
+            await db.execute(
+                "INSERT INTO known_users (user_id, first_seen, last_seen) VALUES (?,?,?) "
+                "ON CONFLICT(user_id) DO UPDATE SET last_seen=excluded.last_seen",
+                (int(user_id), now, now),
+            )
+            await db.commit()
+
+    async def list_known_users(self) -> list[int]:
+        async with aiosqlite.connect(self._db) as db:
+            async with db.execute("SELECT user_id FROM known_users ORDER BY user_id") as cur:
+                rows = await cur.fetchall()
+        return [int(row[0]) for row in rows]
 
     async def block(self, user_id: int, reason: str = "") -> None:
         async with aiosqlite.connect(self._db) as db:
@@ -145,5 +160,6 @@ class UserSettingsStore:
         async with aiosqlite.connect(self._db) as db:
             cur = await db.execute("DELETE FROM user_settings WHERE user_id=?", (int(user_id),))
             await db.execute("DELETE FROM blocked_users WHERE user_id=?", (int(user_id),))
+            await db.execute("DELETE FROM known_users WHERE user_id=?", (int(user_id),))
             await db.commit()
             return cur.rowcount == 1

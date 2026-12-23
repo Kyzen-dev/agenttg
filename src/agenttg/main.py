@@ -16,11 +16,11 @@ from agenttg.briefing import daily_briefing_loop
 from agenttg.config import Settings, load_env_file, load_settings
 from agenttg.docs.store import DocumentStore, documents_db_path
 from agenttg.economy import CreditStore
+from agenttg.feedback import FeedbackStore
+from agenttg.images.assets import ImageAssetStore
 from agenttg.memory import MemoryStore
 from agenttg.reminders import ReminderStore, reminder_scheduler_loop, reminders_db_path
 from agenttg.telegram.app import build_application, initialize_runtime
-from agenttg.feedback import FeedbackStore
-from agenttg.images.assets import ImageAssetStore
 from agenttg.usage import UsageStore
 from agenttg.user_settings import UserSettingsStore
 from agenttg.voice.assets import VoiceAssetStore

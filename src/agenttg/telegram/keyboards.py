@@ -48,6 +48,63 @@ def back_row() -> list[InlineKeyboardButton]:
     return [InlineKeyboardButton("🏠 بازگشت", callback_data="nav:start")]
 
 
+def briefing_keyboard() -> InlineKeyboardMarkup:
+    """کیبورد پیام Briefing: به‌روزرسانی، تنظیمات، یادآورها و منوی اصلی."""
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("🔄 به‌روزرسانی", callback_data="briefing:refresh"),
+                InlineKeyboardButton("⚙️ تنظیمات Briefing", callback_data="briefing:settings"),
+            ],
+            [
+                InlineKeyboardButton("⏰ یادآورها", callback_data="nav:reminders"),
+                InlineKeyboardButton("🏠 منوی اصلی", callback_data="nav:start"),
+            ],
+        ]
+    )
+
+
+def briefing_settings_keyboard(
+    sections: list[tuple[str, str, bool]],
+    *,
+    enabled: bool,
+    news_count: int,
+    city_label: str,
+) -> InlineKeyboardMarkup:
+    """پنل شخصی‌سازی Briefing؛ هر بخش، شهر هوا و تعداد اخبار قابل کنترل است."""
+    fa_count = str(news_count).translate(str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹"))
+    rows: list[list[InlineKeyboardButton]] = [
+        [
+            InlineKeyboardButton(
+                f"🔔 ارسال روزانه: {'روشن ✓' if enabled else 'خاموش'}",
+                callback_data="brset:master:off" if enabled else "brset:master:on",
+            )
+        ]
+    ]
+    for i in range(0, len(sections), 2):
+        row = []
+        for key, label, is_on in sections[i : i + 2]:
+            mark = "✅" if is_on else "⬜"
+            row.append(
+                InlineKeyboardButton(f"{mark} {label}", callback_data=f"brset:toggle:{key}")
+            )
+        rows.append(row)
+    rows.append(
+        [
+            InlineKeyboardButton(f"📰 تعداد اخبار: {fa_count}", callback_data="brset:news:next"),
+            InlineKeyboardButton(f"🏙 شهر هوا: {city_label}", callback_data="brset:city:next"),
+        ]
+    )
+    rows.append(
+        [
+            InlineKeyboardButton("👁 پیش‌نمایش Briefing", callback_data="brset:preview"),
+            InlineKeyboardButton("♻️ پیش‌فرض", callback_data="brset:reset"),
+        ]
+    )
+    rows.append([InlineKeyboardButton("↩️ بازگشت به تنظیمات", callback_data="nav:settings")])
+    return InlineKeyboardMarkup(rows)
+
+
 def back_markup_for(chat_id: int) -> InlineKeyboardMarkup | None:
     """دکمهٔ بازگشت استاندارد برای پیام‌های اطلاع‌رسانی؛ فقط در چت خصوصی."""
     if chat_id and chat_id > 0:
@@ -129,6 +186,7 @@ def settings_keyboard(
     ]
     rows.append([InlineKeyboardButton(f"🎭 لحن دستیار: {persona_label}", callback_data="persona:next")])
     rows.append([InlineKeyboardButton(f"🤖 مدل من: {model_label}", callback_data="model:pick")])
+    rows.append([InlineKeyboardButton("⚙️ شخصی‌سازی Briefing", callback_data="briefing:settings")])
     rows.append([InlineKeyboardButton("📦 خروجی داده‌های من", callback_data="nav:export_send")])
     if is_admin:
         rows.append([InlineKeyboardButton("🤖 تغییر مدل", callback_data="nav:model")])

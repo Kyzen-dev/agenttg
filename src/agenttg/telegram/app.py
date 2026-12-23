@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import time
 
 from telegram import BotCommand, BotCommandScopeChat, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ChatAction
@@ -19,7 +20,21 @@ from telegram.ext import (
     filters,
 )
 
-from agenttg.briefing import send_briefing
+from agenttg.briefing import (
+    briefing_city_label,
+    briefing_section_rows,
+    briefing_settings_text,
+    build_briefing,
+    cycle_briefing_city,
+    cycle_briefing_news_count,
+    load_briefing_prefs,
+    plain_briefing_text,
+    reset_briefing_prefs,
+    send_briefing,
+    send_briefing_text,
+    set_briefing_enabled,
+    toggle_briefing_section,
+)
 from agenttg.config import Settings
 from agenttg.telegram import handlers as h
 from agenttg.telegram import research_handlers as rh
@@ -76,6 +91,8 @@ from agenttg.telegram.keyboards import (
     RESEARCH_PRESETS,
     back_markup_for,
     back_row,
+    briefing_keyboard,
+    briefing_settings_keyboard,
     model_picker_keyboard,
     panel_keyboard,
     post_feedback_keyboard,
@@ -194,6 +211,51 @@ async def _settings_text(deps, uid: int) -> str:
         persona_tone=prefs["persona_tone"],
         model_spec=prefs["model_spec"],
     )
+
+
+async def _briefing_panel(deps, uid: int) -> tuple[str, InlineKeyboardMarkup]:
+    """پنل شخصی‌سازی Briefing: متن وضعیت + کیبورد کامل بخش‌ها."""
+    prefs = await load_briefing_prefs(deps, uid)
+    markup = briefing_settings_keyboard(
+        briefing_section_rows(prefs),
+        enabled=prefs.enabled,
+        news_count=prefs.news_count,
+        city_label=briefing_city_label(prefs.city),
+    )
+    return briefing_settings_text(prefs), markup
+
+
+async def _show_briefing(query, deps, uid: int, chat_id: int, context, *, force_refresh: bool) -> None:
+    """به‌روزرسانی/نمایش Briefing در همان پیام با fallback به متن ساده یا پیام جدید."""
+    await _safe_edit(query, "⏳ در حال به‌روزرسانی Briefing…")
+    try:
+        text = await build_briefing(deps, uid, force_refresh=force_refresh)
+    except Exception as exc:
+        logger.warning("briefing build failed for %s: %s", uid, exc)
+        await _safe_edit(
+            query,
+            "⚠️ ساخت Briefing الان ممکن نشد؛ کمی بعد دوباره تلاش کن.",
+            reply_markup=briefing_keyboard(),
+        )
+        return
+    try:
+        ok = await _safe_edit(
+            query,
+            text,
+            reply_markup=briefing_keyboard(),
+            parse_mode="HTML",
+            disable_web_page_preview=True,
+        )
+    except BadRequest as exc:
+        message = str(exc).lower()
+        if "parse" not in message and "entit" not in message:
+            raise
+        ok = await _safe_edit(query, plain_briefing_text(text), reply_markup=briefing_keyboard())
+    if not ok:
+        try:
+            await send_briefing_text(context.bot, chat_id, text)
+        except Exception as exc:
+            logger.warning("briefing fallback send failed for %s: %s", uid, exc)
 
 
 def _private_back_markup(update) -> InlineKeyboardMarkup | None:
@@ -569,9 +631,23 @@ async def _cmd_reminders(update, context):
 async def _cmd_briefing(update, context):
     deps = context.bot_data["deps"]
     if context.args and context.args[0] == "now":
-        await send_briefing(deps, update.effective_user.id, context.bot)
+        sent = await send_briefing(deps, update.effective_user.id, context.bot, force_refresh=True)
+        if not sent:
+            await update.message.reply_text("⚠️ ساخت Briefing الان ممکن نشد؛ کمی بعد دوباره تلاش کن.")
     else:
-        await update.message.reply_text("برای دریافت Briefing فوری: /briefing now — روزانه ساعت ۹:۰۰ تهران ارسال می‌شود.")
+        await update.message.reply_text(
+            "🌅 Briefing روزانه\n\n"
+            "هر روز ساعت ۹:۰۰ به وقت تهران خلاصهٔ شخصی‌شده‌ات می‌آید: "
+            "مناسبت‌ها، یادآورها، هوا، بازار و اخبار AI.\n"
+            "برای دریافت همین حالا «👁 دریافت Briefing» را بزن یا /briefing now را بفرست.",
+            reply_markup=InlineKeyboardMarkup(
+                [
+                    [InlineKeyboardButton("👁 دریافت Briefing", callback_data="nav:briefing")],
+                    [InlineKeyboardButton("⚙️ تنظیمات Briefing", callback_data="briefing:settings")],
+                    back_row(),
+                ]
+            ),
+        )
 
 
 async def _cmd_tts(update, context):
@@ -936,14 +1012,17 @@ async def _on_text(update, context):
     await h.on_text(deps, update.effective_chat.id, update.effective_user.id, text, context.bot)
 
 
-async def _safe_edit(query, text: str, reply_markup=None) -> bool:
+async def _safe_edit(query, text: str, reply_markup=None, **kwargs) -> bool:
     """ویرایش امن منوها؛ موفقیت را برمی‌گرداند تا فراخواننده بتواند پیام تازه بفرستد.
 
     روی «تغییر نکرده» فقط کیبورد را جداگانه اعمال می‌کند؛ روی خطاهای شبکه/تلگرام
     به‌جای پرتاب خطا False برمی‌گرداند تا مسیرهای بازگشت گیر نکنند.
     """
     try:
-        await query.edit_message_text(text, reply_markup=reply_markup)
+        if kwargs:
+            await query.edit_message_text(text, reply_markup=reply_markup, **kwargs)
+        else:
+            await query.edit_message_text(text, reply_markup=reply_markup)
         return True
     except BadRequest as exc:
         message = str(exc).lower()
@@ -974,7 +1053,14 @@ async def _safe_edit(query, text: str, reply_markup=None) -> bool:
 async def _on_callback(update, context):
     query = update.callback_query
     data = query.data or ""
-    ack_text = "🔍 در حال تحقیق…" if data.startswith("research:") and not data.startswith("research:fast") else None
+    if data.startswith("research:") and not data.startswith("research:fast"):
+        ack_text = "🔍 در حال تحقیق…"
+    elif data == "briefing:refresh":
+        ack_text = "⏳ در حال به‌روزرسانی Briefing…"
+    elif data == "nav:briefing":
+        ack_text = "⏳ در حال آماده‌سازی Briefing…"
+    else:
+        ack_text = None
     try:
         if ack_text:
             await query.answer(ack_text)
@@ -1166,7 +1252,43 @@ async def _on_callback(update, context):
         text, markup = await on_reminders(deps, uid, context.bot)
         await _safe_edit(query, text, reply_markup=markup)
     elif data == "nav:briefing":
-        await send_briefing(deps, uid, context.bot)
+        await _show_briefing(query, deps, uid, chat_id, context, force_refresh=False)
+    elif data == "briefing:refresh":
+        state = deps.user_state.setdefault(uid, {})
+        now_ts = time.time()
+        last_ts = float(state.get("briefing_refresh_ts") or 0)
+        force = (now_ts - last_ts) >= 8
+        if force:
+            state["briefing_refresh_ts"] = now_ts
+        await _show_briefing(query, deps, uid, chat_id, context, force_refresh=force)
+    elif data == "briefing:settings":
+        panel_text, panel_markup = await _briefing_panel(deps, uid)
+        await _safe_edit(query, panel_text, reply_markup=panel_markup)
+    elif data == "brset:preview":
+        sent = await send_briefing(deps, uid, context.bot)
+        panel_text, panel_markup = await _briefing_panel(deps, uid)
+        prefix = (
+            "✅ پیش‌نمایش Briefing در پیام جدید فرستاده شد.\n\n"
+            if sent
+            else "⚠️ ارسال پیش‌نمایش ممکن نشد؛ کمی بعد دوباره تلاش کن.\n\n"
+        )
+        await _safe_edit(query, prefix + panel_text, reply_markup=panel_markup)
+    elif data.startswith("brset:"):
+        parts = data.split(":")
+        action = parts[1] if len(parts) > 1 else ""
+        value = parts[2] if len(parts) > 2 else ""
+        if action == "toggle" and value:
+            await toggle_briefing_section(deps, uid, value)
+        elif action == "news":
+            await cycle_briefing_news_count(deps, uid)
+        elif action == "city":
+            await cycle_briefing_city(deps, uid)
+        elif action == "master":
+            await set_briefing_enabled(deps, uid, value != "off")
+        elif action == "reset":
+            await reset_briefing_prefs(deps, uid)
+        panel_text, panel_markup = await _briefing_panel(deps, uid)
+        await _safe_edit(query, panel_text, reply_markup=panel_markup)
     elif data == "nav:docs":
         text, _ = await on_docs(deps, uid)
         await _safe_edit(query, text, reply_markup=InlineKeyboardMarkup([back_row()]))
@@ -1326,9 +1448,7 @@ async def _on_callback(update, context):
         )
     elif data.startswith("set_briefing:"):
         value = "off" if data.split(":", 1)[1] == "off" else "on"
-        deps.user_state.setdefault(uid, {})["briefing_enabled"] = value
-        if deps.settings_store is not None:
-            await deps.settings_store.set(uid, briefing_enabled=value)
+        await set_briefing_enabled(deps, uid, value == "on")
         await _safe_edit(query,
             await _settings_text(deps, uid),
             reply_markup=await _settings_keyboard(deps, uid),
@@ -1613,7 +1733,11 @@ def build_application(settings: Settings, deps) -> Application:
     app.bot_data["deps"] = deps
 
     _block_checker = deps.settings_store.is_blocked if getattr(deps, "settings_store", None) is not None else None
-    app.add_handler(TypeHandler(Update, AuthMiddleware(settings, block_checker=_block_checker)), group=-1)
+    _user_touch = deps.settings_store.touch_user if getattr(deps, "settings_store", None) is not None else None
+    app.add_handler(
+        TypeHandler(Update, AuthMiddleware(settings, block_checker=_block_checker, user_touch=_user_touch)),
+        group=-1,
+    )
     app.add_handler(CommandHandler("start", _cmd_start))
     app.add_handler(CommandHandler("new", _cmd_new))
     app.add_handler(CommandHandler("youtube", _cmd_youtube))
