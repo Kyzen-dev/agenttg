@@ -41,6 +41,23 @@ async def test_progress_finish_and_error(settings, monkeypatch):
     assert "⚠️" in bot.edits[-1][0]
 
 
+async def test_progress_keeps_ticking_after_first_update(settings, monkeypatch):
+    clock = Clock()
+    monkeypatch.setattr("agenttg.telegram.progress.time.monotonic", clock)
+    deps = make_deps(settings)
+    bot = FakeBot()
+    card = await ProgressCard.start(deps, 111, 111, bot, "🎬 ساخت تصویر", "upload_photo")
+    await card.stage("در حال ساخت", 2)
+    clock.t += 2.1
+    await card.tick()
+    assert "2 ثانیه" in bot.edits[-1][0]
+    clock.t += 2.1
+    await card.tick()  # بدون تغییر مرحله هم زمان و نوار باید ادامه پیدا کند
+    assert len(bot.edits) == 2
+    assert "4 ثانیه" in bot.edits[-1][0]
+    await card.finish("پایان")
+
+
 async def test_cancel_flag_is_per_user(settings):
     deps = make_deps(settings)
     bot = FakeBot()

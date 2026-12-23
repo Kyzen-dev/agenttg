@@ -106,3 +106,70 @@ async def test_missing_image_key_raises_persian_error(tmp_path, monkeypatch):
     s = load_settings(make_yaml_with("t", tmp_path))
     with pytest.raises(ImageError, match="کلید"):
         await ImageClient(s).generate("a cat")
+
+
+async def test_generate_surfaces_provider_error_detail(tmp_path, monkeypatch):
+    monkeypatch.setenv("ONEXAI_API_KEY", "sk-1xai-test")
+    monkeypatch.setenv("BOT_TOKEN", "t")
+    s = load_settings(make_yaml_with("t", tmp_path))
+    with respx.mock:
+        respx.post("https://1xai.ir/v1/images/generations").mock(
+            return_value=httpx.Response(400, json={"error": {"message": "prompt rejected by safety system"}})
+        )
+        with pytest.raises(ImageError) as excinfo:
+            await ImageClient(s).generate("a cat")
+    text = str(excinfo.value)
+    assert "HTTPStatusError" not in text
+    assert "prompt rejected by safety system" in text
+
+
+async def test_generate_retries_transient_5xx_once(tmp_path, monkeypatch):
+    monkeypatch.setenv("ONEXAI_API_KEY", "sk-1xai-test")
+    monkeypatch.setenv("BOT_TOKEN", "t")
+    s = load_settings(make_yaml_with("t", tmp_path))
+
+    async def no_sleep(_):
+        return None
+
+    monkeypatch.setattr("agenttg.images.client.asyncio.sleep", no_sleep)
+    b64 = base64.b64encode(b"IMG").decode()
+    with respx.mock:
+        route = respx.post("https://1xai.ir/v1/images/generations").mock(
+            side_effect=[
+                httpx.Response(503, json={"error": {"message": "upstream unavailable"}}),
+                httpx.Response(200, json={"data": [{"b64_json": b64}]}),
+            ]
+        )
+        images = await ImageClient(s).generate("a cat")
+        assert images == [b"IMG"]
+        assert route.call_count == 2
+
+
+async def test_generate_persistent_5xx_reports_friendly_message(tmp_path, monkeypatch):
+    monkeypatch.setenv("ONEXAI_API_KEY", "sk-1xai-test")
+    monkeypatch.setenv("BOT_TOKEN", "t")
+    s = load_settings(make_yaml_with("t", tmp_path))
+
+    async def no_sleep(_):
+        return None
+
+    monkeypatch.setattr("agenttg.images.client.asyncio.sleep", no_sleep)
+    with respx.mock:
+        respx.post("https://1xai.ir/v1/images/generations").mock(
+            return_value=httpx.Response(503, json={"error": {"message": "upstream unavailable"}})
+        )
+        with pytest.raises(ImageError) as excinfo:
+            await ImageClient(s).generate("a cat")
+    text = str(excinfo.value)
+    assert "HTTPStatusError" not in text
+    assert "موقتاً" in text or "در دسترس" in text
+
+
+async def test_generate_timeout_reports_friendly_message(tmp_path, monkeypatch):
+    monkeypatch.setenv("ONEXAI_API_KEY", "sk-1xai-test")
+    monkeypatch.setenv("BOT_TOKEN", "t")
+    s = load_settings(make_yaml_with("t", tmp_path))
+    with respx.mock:
+        respx.post("https://1xai.ir/v1/images/generations").mock(side_effect=httpx.ReadTimeout("timeout"))
+        with pytest.raises(ImageError, match="پاسخ نداد"):
+            await ImageClient(s).generate("a cat")

@@ -233,10 +233,13 @@ async def on_text(
             active_graph = deps.vision_graph
         elif force_spec:
             active_graph = await _graph_for_spec(deps, force_spec)
-        elif stored.get("model_spec") and stored.get("model_spec") != deps.settings.models.main:
-            active_graph = await _graph_for_spec(deps, stored["model_spec"])
         else:
-            active_graph = deps.graph
+            saved_spec = stored.get("model_spec")
+            valid_specs = {spec for spec, _ in user_model_options(deps.settings)}
+            if saved_spec and saved_spec in valid_specs and saved_spec != deps.settings.models.main:
+                active_graph = await _graph_for_spec(deps, saved_spec)
+            else:
+                active_graph = deps.graph
         final_text = ""
         in_tool_phase = False
         try:
@@ -251,7 +254,7 @@ async def on_text(
                 if node == "tools":
                     in_tool_phase = True
                     if stream_text:
-                        await streamer.update("🔍 در حال استفاده از ابزارها…", force=True)
+                        await streamer.update("🔍 در حال جستجو و بررسی منابع…", force=True)
                     continue
                 if node != "model":
                     continue  # خروجی middlewareها (مثل خلاصه‌سازی) به کاربر نمی‌رسد

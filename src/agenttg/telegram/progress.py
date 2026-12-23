@@ -32,6 +32,7 @@ class ProgressCard:
         self._last_edit = time.monotonic()
         self._start = time.monotonic()
         self._dirty = True
+        self._last_text: str | None = None
         self._action_task: asyncio.Task | None = None
         self._ticker_task: asyncio.Task | None = None
         self._closed = False
@@ -74,16 +75,20 @@ class ProgressCard:
                 logger.debug("chat action failed: %s", exc)
 
     async def _edit(self, keyboard=None) -> None:
-        if self._msg is None:
+        if self._msg is None or self._closed:
+            return
+        text = self._text()
+        if text == self._last_text and keyboard is None:
             return
         try:
             await self.bot.edit_message_text(
-                self._text(),
+                text,
                 chat_id=self.chat_id,
                 message_id=self._msg.message_id,
                 reply_markup=keyboard,
             )
             self._last_edit = time.monotonic()
+            self._last_text = text
             self._dirty = False
         except Exception as exc:
             logger.debug("progress edit failed: %s", exc)
@@ -95,10 +100,11 @@ class ProgressCard:
         self._dirty = True
 
     async def tick(self) -> None:
-        if not self._dirty:
+        if self._closed:
             return
         if time.monotonic() - self._last_edit < self.interval:
             return
+        # حتی وقتی مرحله عوض نشده، زمان سپری‌شده و نوار پیشرفت باید زنده بماند
         await self._edit(self._keyboard())
 
     def cancelled(self) -> bool:

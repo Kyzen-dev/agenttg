@@ -170,6 +170,23 @@ async def test_tool_phase_shows_progress_feedback(settings):
     assert any("🔍" in t for t, _ in bot.edits)
 
 
+async def test_stale_saved_model_spec_falls_back_to_main_graph(settings, monkeypatch):
+    class FakeSettingsStore:
+        async def get(self, user_id):
+            return {"model_spec": "1xai:qwen3.7-flash"}
+
+    async def should_not_build(deps, spec):
+        raise AssertionError(f"stale model spec should be ignored: {spec}")
+
+    monkeypatch.setattr(h, "_graph_for_spec", should_not_build)
+    deps = make_deps(settings)
+    deps.settings_store = FakeSettingsStore()
+    bot = FakeBot()
+    result = await h.on_text(deps, 1, 111, "سلام", bot)
+    assert result == "سلام دنیا"
+    assert len(deps.graph.calls) == 1
+
+
 async def test_second_message_while_busy_gets_notice(settings):
     import asyncio
 

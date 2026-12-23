@@ -1,6 +1,7 @@
 """Model factory: provider specs → chat models with fallback chains."""
 from __future__ import annotations
 
+import logging
 import os
 
 from langchain.chat_models import init_chat_model
@@ -8,6 +9,8 @@ from langchain_core.language_models import BaseChatModel
 from langchain_openai import ChatOpenAI
 
 from agenttg.config import ConfigError, Settings
+
+logger = logging.getLogger(__name__)
 
 
 def _build_one(spec: str, settings: Settings) -> BaseChatModel:
@@ -31,7 +34,9 @@ def _build_one(spec: str, settings: Settings) -> BaseChatModel:
             model=spec.split(":", 1)[1],
             base_url=settings.models.onexai_base_url,
             api_key=api_key,
-            max_retries=2,
+            # خطای گذرا (429/5xx) باید فوراً به مدل جایگزین برود؛ retry داخلی
+            # OpenAI با هدر Retry-After می‌تواند ده‌ها ثانیه کاربر را منتظر بگذارد.
+            max_retries=0,
             use_responses_api=False,
         )
     if spec.startswith("openai-compatible:"):
@@ -52,23 +57,49 @@ def _build_one(spec: str, settings: Settings) -> BaseChatModel:
         raise ConfigError(f"مدل ناشناخته یا نامعتبر: {spec} ({exc})") from exc
 
 
-def build_main_model(settings: Settings) -> BaseChatModel:
-    main = _build_one(settings.models.main, settings)
-    fallbacks = [_build_one(f, settings) for f in settings.models.fallbacks]
+def _safe_build(spec: str, settings: Settings) -> BaseChatModel | None:
+    try:
+        return _build_one(spec, settings)
+    except Exception as exc:
+        logger.warning("fallback model %s could not be built: %s", spec, exc)
+        return None
+
+
+def _with_fallbacks(
+    primary_spec: str,
+    primary: BaseChatModel,
+    fallback_specs: list[str],
+    settings: Settings,
+) -> BaseChatModel:
+    fallbacks: list[BaseChatModel] = []
+    seen = {primary_spec}
+    for spec in fallback_specs:
+        if not spec or spec in seen:
+            continue
+        seen.add(spec)
+        model = _safe_build(spec, settings)
+        if model is not None:
+            fallbacks.append(model)
     if fallbacks:
-        return main.with_fallbacks(fallbacks, exceptions_to_handle=(Exception,))
-    return main
+        return primary.with_fallbacks(fallbacks, exceptions_to_handle=(Exception,))
+    return primary
+
+
+def build_main_model(settings: Settings) -> BaseChatModel:
+    main_spec = settings.models.main
+    main = _build_one(main_spec, settings)
+    return _with_fallbacks(main_spec, main, list(settings.models.fallbacks), settings)
 
 
 def build_model_for_spec(settings: Settings, spec: str) -> BaseChatModel:
-    return _build_one(spec, settings)
+    """ساخت مدل برای یک spec مشخص با زنجیرهٔ fallback به مدل اصلی و fallbackهای سرور."""
+    primary = _build_one(spec, settings)
+    fallback_specs = [settings.models.main, *settings.models.fallbacks]
+    return _with_fallbacks(spec, primary, fallback_specs, settings)
 
 
 def build_utility_model(settings: Settings) -> BaseChatModel:
-    utility = _build_one(settings.models.utility, settings)
-    fallbacks = [
-        _build_one(spec, settings)
-        for spec in ("numes:deepseek/deepseek-v4.1-flash:free", "numes:moonshotai/kimi-k3.1-pro:free")
-        if spec != settings.models.utility
-    ]
-    return utility.with_fallbacks(fallbacks, exceptions_to_handle=(Exception,)) if fallbacks else utility
+    utility_spec = settings.models.utility
+    utility = _build_one(utility_spec, settings)
+    fallback_specs = [settings.models.main, *settings.models.fallbacks]
+    return _with_fallbacks(utility_spec, utility, fallback_specs, settings)

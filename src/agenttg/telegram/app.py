@@ -22,19 +22,19 @@ from telegram.ext import (
 from agenttg.briefing import send_briefing
 from agenttg.config import Settings
 from agenttg.telegram import handlers as h
+from agenttg.telegram import research_handlers as rh
 from agenttg.telegram.account_handlers import forward_support, send_user_export
 from agenttg.telegram.admin_handlers import (
     admin_keyboard,
     admin_sub_keyboard,
     audit_text,
     blocked_text,
+    feedback_text,
     handle_admin_text,
     panel_text,
     usage_text,
     users_text,
-    feedback_text,
 )
-from agenttg.telegram.link_handlers import extract_http_link, handle_link_summarize, on_link_detected
 from agenttg.telegram.auth import AuthMiddleware, is_admin
 from agenttg.telegram.document_handlers import on_docs, on_document, on_forgetdoc
 from agenttg.telegram.economy_handlers import (
@@ -48,6 +48,7 @@ from agenttg.telegram.economy_handlers import (
 from agenttg.telegram.history_handlers import on_history
 from agenttg.telegram.image_handlers import (
     DEFAULT_STUDIO,
+    image_gallery_view,
     istudio_keyboard,
     istudio_text,
     on_image,
@@ -55,15 +56,14 @@ from agenttg.telegram.image_handlers import (
     on_image_edit_request,
     on_istudio_generate,
     on_istudio_set,
-    image_gallery_view,
     on_istudio_styletransfer,
-    picker_keyboard,
-    picker_text,
-    send_image_asset,
     on_pending_image,
     on_studio,
     on_studio_generate,
     on_studio_set,
+    picker_keyboard,
+    picker_text,
+    send_image_asset,
     studio_keyboard,
     studio_text,
 )
@@ -84,6 +84,7 @@ from agenttg.telegram.keyboards import (
     start_keyboard,
     voice_choice_keyboard,
 )
+from agenttg.telegram.link_handlers import extract_http_link, handle_link_summarize, on_link_detected
 from agenttg.telegram.reminder_handlers import on_cancel_reminder, on_reminders
 from agenttg.telegram.summary_handlers import on_summary
 from agenttg.telegram.tts_handlers import VOICES, on_pending_tts, on_tts, tts_model_keyboard
@@ -148,8 +149,11 @@ def commands_for(is_admin: bool) -> list[tuple[str, str]]:
     return BASE_COMMANDS + (ADMIN_EXTRA if is_admin else [])
 
 
-def _start_kb(deps) -> InlineKeyboardMarkup:
-    return start_keyboard(deps.settings.webapp.public_url if deps.settings.webapp.enabled else None)
+def _start_kb(deps, chat_id: int | None = None) -> InlineKeyboardMarkup:
+    # دکمهٔ web_app فقط در چت خصوصی مجاز است؛ در گروه‌ها نسخهٔ امن بدون web_app
+    is_private = chat_id is None or chat_id > 0
+    public_url = deps.settings.webapp.public_url if deps.settings.webapp.enabled else None
+    return start_keyboard(public_url if is_private else None)
 
 
 async def _prefs(deps, uid: int) -> dict:
@@ -943,15 +947,17 @@ async def _safe_edit(query, text: str, reply_markup=None) -> bool:
         return True
     except BadRequest as exc:
         message = str(exc).lower()
-        ignored = (
-            "message is not modified",
+        uneditable = (
+            "there is no text in the message to edit",
             "message to edit not found",
             "message not found",
             "message_id_invalid",
             "message can't be edited",
             "message can't be deleted",
         )
-        if not any(token in message for token in ignored):
+        if any(token in message for token in uneditable):
+            return False
+        if "message is not modified" not in message:
             raise
         if reply_markup is not None:
             try:
@@ -967,27 +973,36 @@ async def _safe_edit(query, text: str, reply_markup=None) -> bool:
 
 async def _on_callback(update, context):
     query = update.callback_query
+    data = query.data or ""
+    ack_text = "🔍 در حال تحقیق…" if data.startswith("research:") and not data.startswith("research:fast") else None
     try:
-        await query.answer()
+        if ack_text:
+            await query.answer(ack_text)
+        else:
+            await query.answer()
     except Exception as exc:
         logger.debug("callback answer failed (stale query?): %s", exc)
     deps = context.bot_data["deps"]
     uid = update.effective_user.id
     chat_id = update.effective_chat.id if update.effective_chat is not None else update.effective_user.id
-    data = query.data or ""
 
     if data == "nav:start" or data == "noop:chat":
         if getattr(query, "inline_message_id", None):
+            username = getattr(context.bot, "username", None)
             await _safe_edit(
                 query,
-                h.START_TEXT,
-                reply_markup=panel_keyboard(getattr(context.bot, "username", None)),
+                "🏠 منوی اصلی در چت خصوصی ربات فرستاده شد؛ از دکمهٔ زیر ادامه بده.",
+                reply_markup=panel_keyboard(username),
             )
+            try:
+                await context.bot.send_message(uid, h.START_TEXT, reply_markup=_start_kb(deps))
+            except Exception as exc:
+                logger.debug("inline nav private menu failed: %s", exc)
         else:
-            edited = await _safe_edit(query, h.START_TEXT, reply_markup=_start_kb(deps))
+            edited = await _safe_edit(query, h.START_TEXT, reply_markup=_start_kb(deps, chat_id))
             if not edited:
                 await context.bot.send_message(
-                    chat_id, h.START_TEXT, reply_markup=_start_kb(deps)
+                    chat_id, h.START_TEXT, reply_markup=_start_kb(deps, chat_id)
                 )
     elif data == "nav:home_send":
         # پیام جدید بفرست تا متن پاسخ اصلی حفظ شود و کاربر برای برگشت گم نشود
@@ -1087,8 +1102,9 @@ async def _on_callback(update, context):
         await _safe_edit(
             query,
             "🔍 تحقیق سریع\n\n"
-            "یک موضوع را انتخاب کن تا فوری بررسی کنم، یا موضوع خودت را بنویس.\n"
-            "«حالت سریع» یعنی پاسخ با مدل کمکی؛ ارزان‌تر و سریع‌تر.",
+            "یک موضوع را انتخاب کن تا با جستجوی زنده، پاسخ کوتاه و منبع‌دار آماده کنم؛ "
+            "یا موضوع خودت را بنویس.\n"
+            "«حالت سریع» یعنی پاسخ با مدل کمکی (سبک‌تر و سریع‌تر).",
             reply_markup=research_keyboard(fast=fast),
         )
     elif data.startswith("research:"):
@@ -1100,8 +1116,9 @@ async def _on_callback(update, context):
             await _safe_edit(
                 query,
                 "🔍 تحقیق سریع\n\n"
-                "یک موضوع را انتخاب کن تا فوری بررسی کنم، یا موضوع خودت را بنویس.\n"
-                "«حالت سریع» یعنی پاسخ با مدل کمکی؛ ارزان‌تر و سریع‌تر.",
+                "یک موضوع را انتخاب کن تا با جستجوی زنده، پاسخ کوتاه و منبع‌دار آماده کنم؛ "
+                "یا موضوع خودت را بنویس.\n"
+                "«حالت سریع» یعنی پاسخ با مدل کمکی (سبک‌تر و سریع‌تر).",
                 reply_markup=research_keyboard(fast=bool(state["research_fast"])),
             )
         else:
@@ -1110,14 +1127,40 @@ async def _on_callback(update, context):
             except (ValueError, IndexError):
                 idx = -1
             if 0 <= idx < len(RESEARCH_PRESETS):
-                force_spec = deps.settings.models.utility if mode == "f" else None
-                await h.on_text(
+                label, preset_prompt = RESEARCH_PRESETS[idx]
+                await _safe_edit(
+                    query,
+                    f"🔍 در حال تحقیق دربارهٔ {label}…\n\n"
+                    "در حال جستجو در منابع زنده و آماده‌سازی پاسخ کوتاه؛ چند لحظه صبر کن.",
+                    reply_markup=InlineKeyboardMarkup(
+                        [
+                            [InlineKeyboardButton("⛔ توقف", callback_data="stop:gen")],
+                            back_row(),
+                        ]
+                    ),
+                )
+                fast = mode == "f"
+                result = await rh.on_research(
                     deps,
                     chat_id,
                     uid,
-                    RESEARCH_PRESETS[idx][1],
+                    preset_prompt,
                     context.bot,
-                    force_spec=force_spec,
+                    fast=fast,
+                )
+                # پنل نباید با دکمهٔ «توقف» بی‌اثر رها شود؛ بعد از پایان به منوی تحقیق برگرد
+                state = deps.user_state.setdefault(uid, {})
+                intro = (
+                    "✅ تحقیق آماده شد و پاسخ در پیام جدید فرستاده شد."
+                    if result
+                    else "🔍 تحقیق سریع"
+                )
+                await _safe_edit(
+                    query,
+                    f"{intro}\n\n"
+                    "یک موضوع دیگر انتخاب کن یا موضوع خودت را بنویس؛ "
+                    "یا با دکمهٔ بازگشت به منوی اصلی برگرد.",
+                    reply_markup=research_keyboard(fast=bool(state.get("research_fast"))),
                 )
     elif data == "nav:reminders":
         text, markup = await on_reminders(deps, uid, context.bot)

@@ -11,9 +11,8 @@ bot:
 
 models:
   main: 1xai:gpt-4o-mini
-  utility: 1xai:qwen3.7-flash
+  utility: 1xai:gpt-4o-mini
   fallbacks:
-    - 1xai:qwen3.7-flash
     - 1xai:gpt-6-luna
   onexai_base_url: https://1xai.ir/v1
   numes_base_url: https://api.numes.ai/api/v1

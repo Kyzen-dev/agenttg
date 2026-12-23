@@ -9,9 +9,8 @@ bot:
 
 models:
   main: 1xai:gpt-4o-mini             # اقتصادی و پایدار (پاسخ فارسی، ابزارها و Vision)
-  utility: 1xai:qwen3.7-flash        # ارزان‌ترین گزینهٔ مناسب برای خلاصه‌سازی/حافظه
+  utility: 1xai:gpt-4o-mini          # مدل کمکی سریع و پایدار برای خلاصه‌سازی/حافظه/تحقیق سریع
   fallbacks:
-    - 1xai:qwen3.7-flash
     - 1xai:gpt-6-luna
   onexai_base_url: https://1xai.ir/v1
   base_url: null                     # فقط برای openai-compatible:<model> یا image_base_url
