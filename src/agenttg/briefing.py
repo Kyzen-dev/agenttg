@@ -1049,8 +1049,11 @@ async def briefing_recipients(deps: Deps) -> set[int]:
 async def run_briefing_for_all(deps: Deps, bot) -> int:
     """یک دور ارسال روزانه؛ خطای یک کاربر بقیه را متوقف نمی‌کند. تعداد ارسال را برمی‌گرداند."""
     sent = 0
+    store = getattr(deps, "settings_store", None)
     for user_id in await briefing_recipients(deps):
         try:
+            if store is not None and hasattr(store, "is_blocked") and await store.is_blocked(user_id):
+                continue
             prefs = await load_briefing_prefs(deps, user_id)
             if prefs.enabled and prefs.sections:
                 if await send_briefing(deps, user_id, bot):

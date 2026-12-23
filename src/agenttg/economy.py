@@ -131,6 +131,23 @@ class CreditStore:
                 rows = await cur.fetchall()
         return [{"delta": r[0], "reason": r[1], "ts": r[2]} for r in rows]
 
+    async def referral_count(self, user_id: int) -> int:
+        """تعداد کاربرانی که تا حالا با لینک دعوت این کاربر وارد شده‌اند."""
+        async with aiosqlite.connect(self._db) as db:
+            async with db.execute(
+                "SELECT COUNT(*) FROM ledger WHERE user_id=? AND reason LIKE 'referral:%'",
+                (int(user_id),),
+            ) as cur:
+                row = await cur.fetchone()
+        return int(row[0] or 0) if row else 0
+
+    async def total_credits(self) -> int:
+        """مجموع اعتبار در گردش برای پنل مدیریت."""
+        async with aiosqlite.connect(self._db) as db:
+            async with db.execute("SELECT COALESCE(SUM(credits), 0) FROM balances") as cur:
+                row = await cur.fetchone()
+        return int(row[0] or 0) if row else 0
+
     async def list_balances(self, limit: int = 20) -> list[dict]:
         """فهرست موجودی کاربران برای پنل مدیریت (بیشترین موجودی اول)."""
         async with aiosqlite.connect(self._db) as db:

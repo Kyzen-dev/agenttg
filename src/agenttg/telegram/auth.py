@@ -1,9 +1,15 @@
 """Allowlist/admin auth as a PTB group=-1 TypeHandler-compatible callable."""
 from __future__ import annotations
 
+import time
+
 from telegram.ext import ApplicationHandlerStop
 
 from agenttg.config import Settings
+
+# last_seen کاربران حداکثر هر ۶ ساعت یک‌بار به‌روز می‌شود تا آمار فعالیت دقیق بماند
+# ولی هر پیام یک نوشتن SQLite نسازد.
+_TOUCH_INTERVAL_SECONDS = 6 * 3600
 
 
 def is_allowed(settings: Settings, user_id: int) -> bool:
@@ -25,16 +31,20 @@ class AuthMiddleware:
         self._settings = settings
         self._block_checker = block_checker
         self._user_touch = user_touch
-        self._seen_users: set[int] = set()
+        self._last_touch: dict[int, float] = {}
 
     async def _touch(self, user_id: int) -> None:
-        if self._user_touch is None or user_id in self._seen_users:
+        if self._user_touch is None:
             return
-        self._seen_users.add(user_id)
+        now = time.monotonic()
+        last = self._last_touch.get(user_id)
+        if last is not None and now - last < _TOUCH_INTERVAL_SECONDS:
+            return
+        self._last_touch[user_id] = now
         try:
             await self._user_touch(user_id)
         except Exception:
-            self._seen_users.discard(user_id)
+            self._last_touch.pop(user_id, None)
 
     async def __call__(self, update, context) -> None:
         user = update.effective_user

@@ -11,6 +11,7 @@ import time
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 from agenttg.agent import Deps
+from agenttg.telegram.account_handlers import erase_user_data
 from agenttg.telegram.auth import is_admin
 from agenttg.telegram.keyboards import back_row
 from agenttg.telegram_actions.audit import AuditLog
@@ -46,10 +47,13 @@ def admin_keyboard() -> InlineKeyboardMarkup:
                 InlineKeyboardButton("📣 پیام همگانی", callback_data="admin:broadcast"),
             ],
             [
+                InlineKeyboardButton("📊 تحلیل و رشد", callback_data="admin:analytics"),
+                InlineKeyboardButton("📊 بازخورد کاربران", callback_data="admin:feedback"),
+            ],
+            [
                 InlineKeyboardButton("🚫 کاربران مسدود", callback_data="admin:blocked"),
                 InlineKeyboardButton("🗑 پاک‌سازی دادهٔ کاربر", callback_data="admin:wipe"),
             ],
-            [InlineKeyboardButton("📊 بازخورد کاربران", callback_data="admin:feedback")],
             back_row(),
         ]
     )
@@ -74,14 +78,78 @@ async def _audit(deps: Deps, admin_id: int, action: str, target, params: str = "
         logger.debug("admin audit record failed: %s", exc)
 
 
+async def _known_stats(deps: Deps) -> dict:
+    store = deps.settings_store
+    if store is None or not hasattr(store, "known_user_stats"):
+        return {"total": 0, "active_24h": 0, "active_7d": 0, "new_7d": 0}
+    try:
+        return await store.known_user_stats()
+    except Exception as exc:
+        logger.debug("known stats failed: %s", exc)
+        return {"total": 0, "active_24h": 0, "active_7d": 0, "new_7d": 0}
+
+
+def _cost_label(cost: float, currency: str) -> str:
+    code = (currency or "").upper()
+    if code in ("IRT", "TOMAN"):
+        return f"{_fa(round(cost))} تومان"
+    if code == "IRR":
+        return f"{_fa(round(cost))} ریال"
+    if code == "USD":
+        return f"${cost:.2f}"
+    return f"{_fa(round(cost))} {currency}".rstrip()
+
+
+async def analytics_text(deps: Deps) -> str:
+    """تحلیل رشد و سلامت محصول از دادهٔ واقعی کاربران (برای پنل مالک)."""
+    stats = await _known_stats(deps)
+    lines = [
+        "📊 تحلیل و رشد",
+        "",
+        f"👥 کاربران شناخته‌شده: {_fa(stats['total'])}",
+        f"🟢 فعال ۲۴ ساعت: {_fa(stats['active_24h'])} · فعال ۷ روز: {_fa(stats['active_7d'])}",
+        f"✨ تازه در ۷ روز: {_fa(stats['new_7d'])}",
+    ]
+    if deps.credits is not None:
+        total_credits = (
+            await deps.credits.total_credits() if hasattr(deps.credits, "total_credits") else 0
+        )
+        lines.append(f"⭐ اعتبار در گردش: {_fa(total_credits)}")
+    if deps.settings_store is not None:
+        blocked = await deps.settings_store.list_blocked(100000)
+        lines.append(f"🚫 مسدود: {_fa(len(blocked))}")
+    store = getattr(deps, "feedback", None)
+    if store is not None:
+        fb = await store.stats(recent_limit=0)
+        total = fb["up"] + fb["down"]
+        if total:
+            pct = round(100 * fb["up"] / total)
+            lines.append(
+                f"💬 رضایت پاسخ‌ها: {_fa(pct)}٪ (👍 {_fa(fb['up'])} · 👎 {_fa(fb['down'])})"
+            )
+        else:
+            lines.append("💬 هنوز بازخوردی ثبت نشده است.")
+    if deps.usage_store is not None:
+        summary = await deps.usage_store.summary(7)
+        currency = getattr(deps.settings.models, "pricing_currency", "") or ""
+        cost = _cost_label(summary["total_cost"], currency)
+        lines.append(
+            f"🤖 مصرف ۷ روز: {_fa(summary['total_tokens'])} توکن · هزینهٔ تخمینی {cost}"
+        )
+    lines.append("\nآمار از تعامل واقعی کاربران با ربات ساخته می‌شود.")
+    return "\n".join(lines)
+
+
 async def panel_text(deps: Deps) -> str:
     users = await deps.credits.list_balances(1000) if deps.credits is not None else []
     blocked = await deps.settings_store.list_blocked(1000) if deps.settings_store is not None else []
+    stats = await _known_stats(deps)
     webapp = "فعال" if deps.settings.webapp.enabled else "غیرفعال — کنترل کامل از همین پنل"
     return (
         "🛡 پنل مدیریت\n\n"
         f"مدل اصلی: {deps.settings.models.main}\n"
         f"مدل کمکی: {deps.settings.models.utility}\n"
+        f"👥 کاربران شناخته‌شده: {_fa(stats['total'])} (فعال ۲۴س: {_fa(stats['active_24h'])})\n"
         f"کاربران دارای حساب اعتبار: {_fa(len(users))}\n"
         f"کاربران مسدود: {_fa(len(blocked))}\n"
         f"حالت صوتی پیش‌فرض: {deps.settings.voice.mode}\n"
@@ -92,9 +160,13 @@ async def panel_text(deps: Deps) -> str:
 
 async def users_text(deps: Deps) -> str:
     rows = await deps.credits.list_balances(15) if deps.credits is not None else []
+    stats = await _known_stats(deps)
     if not rows:
         return "👥 هنوز حسابی ثبت نشده است؛ حساب هر کاربر با اولین /start ساخته می‌شود."
-    lines = ["👥 کاربران و اعتبار (بیشترین موجودی):", ""]
+    lines = [
+        f"👥 کاربران و اعتبار (کل شناخته‌شده: {_fa(stats['total'])})",
+        "",
+    ]
     lines.extend(f"• {_fa(r['user_id'])} · ⭐ {_fa(r['credits'])}" for r in rows)
     return "\n".join(lines)
 
@@ -108,7 +180,7 @@ async def usage_text(deps: Deps) -> str:
         "📈 مصرف ۷ روز اخیر:",
         "",
         f"• توکن کل: {_fa(summary['total_tokens'])}",
-        f"• هزینهٔ تخمینی: {_fa(round(summary['total_cost']))} {currency}".rstrip(),
+        f"• هزینهٔ تخمینی: {_cost_label(summary['total_cost'], currency)}",
     ]
     for row in summary["by_model"][:6]:
         lines.append(f"• {row['model']}: {_fa(row['tokens'])} توکن")
@@ -153,53 +225,8 @@ async def blocked_text(deps: Deps) -> tuple[str, InlineKeyboardMarkup]:
 
 
 async def wipe_user_data(deps: Deps, target_id: int, aliases=None) -> dict:
-    """پاک‌سازی داده‌های یک کاربر در همهٔ انبارها؛ شمارش هر بخش را برمی‌گرداند.
-
-    گردش اعتبار (ledger) برای حسابداری حذف نمی‌شود؛ فقط موجودی صفر می‌شود.
-    """
-    counts = {
-        "memories": 0,
-        "documents": 0,
-        "reminders": 0,
-        "voice_assets": 0,
-        "aliases": 0,
-        "settings": False,
-        "credits_zeroed": False,
-    }
-    if deps.memory is not None and hasattr(deps.memory, "clear"):
-        counts["memories"] = await deps.memory.clear(target_id)
-    if deps.docs is not None:
-        for row in await deps.docs.list(target_id):
-            if await deps.docs.delete(row["id"], target_id):
-                counts["documents"] += 1
-    if deps.reminders is not None:
-        for reminder in await deps.reminders.list_for_user(target_id):
-            if await deps.reminders.cancel(reminder.id, target_id):
-                counts["reminders"] += 1
-    if deps.voice_assets is not None:
-        for row in await deps.voice_assets.list(target_id, limit=100):
-            if await deps.voice_assets.delete(target_id, row["id"]):
-                counts["voice_assets"] += 1
-    if aliases is not None:
-        try:
-            for row in await aliases.list(target_id):
-                if await aliases.delete(target_id, row["alias"]):
-                    counts["aliases"] += 1
-        except Exception as exc:
-            logger.debug("wipe aliases skipped: %s", exc)
-    if deps.settings_store is not None:
-        counts["settings"] = await deps.settings_store.delete_user(target_id)
-    if deps.credits is not None:
-        balance = await deps.credits.balance(target_id)
-        if balance:
-            await deps.credits.add(target_id, -balance, "admin:wipe")
-            counts["credits_zeroed"] = True
-    try:
-        if deps.checkpointer is not None and hasattr(deps.checkpointer, "adelete_thread"):
-            await deps.checkpointer.adelete_thread(f"chat-{target_id}")
-    except Exception as exc:
-        logger.debug("wipe conversation thread skipped: %s", exc)
-    return counts
+    """پاک‌سازی داده‌های یک کاربر در همهٔ انبارها؛ شمارش هر بخش را برمی‌گرداند."""
+    return await erase_user_data(deps, target_id, aliases=aliases, ledger_reason="admin:wipe")
 
 
 async def _grant(deps: Deps, admin_id: int, body: str) -> str:
@@ -227,8 +254,17 @@ async def _broadcast(deps: Deps, bot, admin_id: int, body: str) -> str:
     recipients = set(deps.settings.bot.admin_ids) | set(deps.settings.bot.allowed_user_ids)
     if deps.credits is not None:
         recipients |= {row["user_id"] for row in await deps.credits.list_balances(500)}
-    if deps.settings_store is not None:
-        recipients -= {row["user_id"] for row in await deps.settings_store.list_blocked(500)}
+    store = deps.settings_store
+    if store is not None:
+        if hasattr(store, "list_known_users"):
+            try:
+                recipients |= set(await store.list_known_users())
+            except Exception as exc:
+                logger.debug("broadcast known users load failed: %s", exc)
+        try:
+            recipients -= {row["user_id"] for row in await store.list_blocked(100000)}
+        except Exception as exc:
+            logger.debug("broadcast blocked load failed: %s", exc)
     recipients.discard(admin_id)
     text = f"📣 پیام مدیریت:\n\n{body[:3500]}"
     sent = failed = 0
@@ -270,8 +306,11 @@ async def _wipe(deps: Deps, admin_id: int, body: str, aliases) -> str:
     return (
         f"🗑 داده‌های کاربر {_fa(target)} پاک شد:\n"
         f"• حافظه: {_fa(counts['memories'])} · سند: {_fa(counts['documents'])} · "
-        f"یادآور: {_fa(counts['reminders'])} · صدا: {_fa(counts['voice_assets'])} · "
-        f"علیاس: {_fa(counts['aliases'])}\n"
+        f"یادآور: {_fa(counts['reminders'])}\n"
+        f"• صدا: {_fa(counts['voice_assets'])} · تصویر: {_fa(counts.get('image_assets', 0))} · "
+        f"علیاس: {_fa(counts['aliases'])} · بازخورد: {_fa(counts.get('feedback', 0))}\n"
+        f"• گفتگو: {_fa(counts.get('threads', 0))} · ژورنال گروه: "
+        f"{_fa(counts.get('journal_messages', 0))} · رکورد مصرف: {_fa(counts.get('usage_rows', 0))}\n"
         f"• تنظیمات حذف شد: {'بله' if counts['settings'] else 'خیر'} · "
         f"موجودی صفر شد: {'بله' if counts['credits_zeroed'] else 'خیر'}\n"
         "توجه: گردش اعتبار (ledger) برای حسابداری نگه داشته می‌شود."

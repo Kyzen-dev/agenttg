@@ -113,6 +113,13 @@ class UsageStore:
             await db.commit()
             return cur.rowcount
 
+    async def delete_user(self, user_id: int) -> int:
+        """حذف رکوردهای مصرف یک کاربر (برای حذف حساب/داده)."""
+        async with aiosqlite.connect(self._db) as db:
+            cur = await db.execute("DELETE FROM usage WHERE user_id=?", (int(user_id),))
+            await db.commit()
+            return int(cur.rowcount or 0)
+
     async def summary(self, days: int = 7) -> dict:
         since = time.time() - days * 86400
         async with aiosqlite.connect(self._db) as db:

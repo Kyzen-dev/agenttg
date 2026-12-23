@@ -38,10 +38,17 @@ from agenttg.briefing import (
 from agenttg.config import Settings
 from agenttg.telegram import handlers as h
 from agenttg.telegram import research_handlers as rh
-from agenttg.telegram.account_handlers import forward_support, send_user_export
+from agenttg.telegram.account_handlers import (
+    DELETE_PROMPT_TEXT,
+    delete_done_text,
+    erase_user_data,
+    forward_support,
+    send_user_export,
+)
 from agenttg.telegram.admin_handlers import (
     admin_keyboard,
     admin_sub_keyboard,
+    analytics_text,
     audit_text,
     blocked_text,
     feedback_text,
@@ -93,6 +100,7 @@ from agenttg.telegram.keyboards import (
     back_row,
     briefing_keyboard,
     briefing_settings_keyboard,
+    delete_confirm_keyboard,
     model_picker_keyboard,
     panel_keyboard,
     post_feedback_keyboard,
@@ -153,6 +161,7 @@ BASE_COMMANDS = [
     ("image", "ساخت تصویر"),
     ("studio", "استودیوی تصویر"),
     ("export", "خروجی داده‌های من"),
+    ("delete", "حذف حساب و داده‌های من"),
     ("support", "پشتیبانی و بازخورد"),
     ("terms", "شرایط استفاده"),
     ("privacy", "حریم خصوصی"),
@@ -508,6 +517,16 @@ async def _cmd_export(update, context):
             "⚠️ ساخت خروجی داده‌ها ممکن نشد؛ کمی بعد دوباره تلاش کن.",
             reply_markup=_private_back_markup(update),
         )
+
+
+async def _cmd_delete(update, context):
+    if update.effective_chat.type != "private":
+        await update.message.reply_text(
+            "🔒 حذف حساب فقط در چت خصوصی با ربات ممکن است؛ همین دستور را در گفتگوی خصوصی بزن.",
+            reply_markup=_private_back_markup(update),
+        )
+        return
+    await update.message.reply_text(DELETE_PROMPT_TEXT, reply_markup=delete_confirm_keyboard())
 
 
 async def _cmd_alias(update, context):
@@ -953,17 +972,18 @@ async def _on_text(update, context):
     if user is None:
         return
     uid = user.id
-    handled_admin = await handle_admin_text(
-        deps,
-        context.bot,
-        uid,
-        update.effective_chat.id,
-        text,
-        aliases=context.bot_data.get("aliases"),
-    )
-    if handled_admin is not None:
-        await message.reply_text(handled_admin, reply_markup=admin_keyboard())
-        return
+    if update.effective_chat.type == "private":
+        handled_admin = await handle_admin_text(
+            deps,
+            context.bot,
+            uid,
+            update.effective_chat.id,
+            text,
+            aliases=context.bot_data.get("aliases"),
+        )
+        if handled_admin is not None:
+            await message.reply_text(handled_admin, reply_markup=admin_keyboard())
+            return
     if deps.user_state.get(uid, {}).get("awaiting_tts"):
         deps.user_state[uid]["tts_text"] = text
         await on_pending_tts(deps, uid, context.bot, update.effective_chat.id)
@@ -1119,7 +1139,8 @@ async def _on_callback(update, context):
             query,
             "📩 پشتیبانی و بازخورد\n\n"
             "متن پیامت را بعد از این دستور بفرست:\n/support <متن پیام>\n\n"
-            "برای درخواست حذف داده هم همین مسیر کافی است.",
+            "برای حذف فوری حساب و داده‌هایت /delete را بزن (فقط چت خصوصی)؛ "
+            "اگر سؤال یا مشکلی داری همین‌جا پیام بده.",
             reply_markup=InlineKeyboardMarkup([back_row()]),
         )
     elif data == "nav:export_send":
@@ -1144,6 +1165,54 @@ async def _on_callback(update, context):
                 query,
                 "🔒 خروجی داده‌ها فقط در چت خصوصی فرستاده می‌شود.",
                 reply_markup=InlineKeyboardMarkup([back_row()]),
+            )
+    elif data in ("account:delete", "account:delete:confirm", "account:delete:cancel"):
+        is_private_chat = getattr(update.effective_chat, "type", None) == "private"
+        if data == "account:delete":
+            if not is_private_chat:
+                await _safe_edit(
+                    query,
+                    "🔒 حذف حساب فقط در چت خصوصی با ربات ممکن است؛ همین دکمه را در گفتگوی خصوصی بزن.",
+                    reply_markup=InlineKeyboardMarkup([back_row()]),
+                )
+            else:
+                await _safe_edit(
+                    query, DELETE_PROMPT_TEXT, reply_markup=delete_confirm_keyboard()
+                )
+        elif data == "account:delete:cancel":
+            await _safe_edit(
+                query,
+                "لغو شد؛ داده‌هایت دست‌نخورده ماند.\n\n" + await _settings_text(deps, uid),
+                reply_markup=await _settings_keyboard(deps, uid),
+            )
+        elif not is_private_chat:
+            await _safe_edit(
+                query,
+                "🔒 حذف حساب فقط در چت خصوصی با ربات ممکن است.",
+                reply_markup=InlineKeyboardMarkup([back_row()]),
+            )
+        else:
+            try:
+                counts = await erase_user_data(
+                    deps,
+                    uid,
+                    aliases=context.bot_data.get("aliases"),
+                    ledger_reason="self:delete",
+                )
+            except Exception as exc:
+                logger.warning("self delete failed for %s: %s", uid, exc)
+                await _safe_edit(
+                    query,
+                    "⚠️ حذف حساب الان ممکن نشد؛ کمی بعد دوباره تلاش کن یا از /support پیام بده.",
+                    reply_markup=InlineKeyboardMarkup([back_row()]),
+                )
+                return
+            await _safe_edit(
+                query,
+                delete_done_text(counts),
+                reply_markup=InlineKeyboardMarkup(
+                    [[InlineKeyboardButton("🏠 شروع دوباره", callback_data="nav:start")]]
+                ),
             )
     elif data == "yt:new":
         deps.user_state.setdefault(uid, {})["awaiting_youtube"] = True
@@ -1414,7 +1483,7 @@ async def _on_callback(update, context):
         balance = await deps.credits.balance(uid) if deps.credits is not None else 0
         await _safe_edit(
             query,
-            f"{text}\n\n⭐ موجودی فعلی: {balance} اعتبار",
+            f"{text}\n\n⭐ موجودی فعلی: {h._fa_num(balance)} اعتبار",
             reply_markup=markup,
         )
     elif data == "nav:settings":
@@ -1630,7 +1699,7 @@ async def _on_callback(update, context):
             deps.user_state.setdefault(uid, {})["awaiting_admin_broadcast"] = True
             await _safe_edit(
                 query,
-                "📣 پیام همگانی\n\nمتن پیام را بفرست تا برای همهٔ کاربران (به‌جز مسدودها) ارسال شود:",
+                "📣 پیام همگانی\n\nمتن پیام را بفرست تا برای همهٔ کاربران شناخته‌شده (به‌جز مسدودها) ارسال شود:",
                 reply_markup=admin_sub_keyboard(),
             )
         elif action == "block":
@@ -1644,11 +1713,13 @@ async def _on_callback(update, context):
             deps.user_state.setdefault(uid, {})["awaiting_admin_wipe"] = True
             await _safe_edit(
                 query,
-                "🗑 پاک‌سازی دادهٔ کاربر\n\nآیدی عددی کاربر را بفرست؛ حافظه، اسناد، یادآورها، صداها و تنظیماتش حذف و موجودی‌اش صفر می‌شود:",
+                "🗑 پاک‌سازی دادهٔ کاربر\n\nآیدی عددی کاربر را بفرست؛ حافظه، اسناد، یادآورها، صداها، تصاویر، گفتگوها، بازخورد، مصرف و تنظیماتش حذف و موجودی‌اش صفر می‌شود:",
                 reply_markup=admin_sub_keyboard(),
             )
         elif action == "feedback":
             await _safe_edit(query, await feedback_text(deps), reply_markup=admin_sub_keyboard())
+        elif action == "analytics":
+            await _safe_edit(query, await analytics_text(deps), reply_markup=admin_sub_keyboard())
         else:
             await _safe_edit(query, await panel_text(deps), reply_markup=admin_keyboard())
     elif data.startswith("buy:"):
@@ -1768,6 +1839,8 @@ def build_application(settings: Settings, deps) -> Application:
     app.add_handler(CommandHandler("support", _cmd_support))
     app.add_handler(CommandHandler("feedback", _cmd_support))
     app.add_handler(CommandHandler("export", _cmd_export))
+    app.add_handler(CommandHandler("delete", _cmd_delete))
+    app.add_handler(CommandHandler("delete_me", _cmd_delete))
     app.add_handler(CommandHandler("voice", _cmd_voice))
     app.add_handler(CommandHandler("tts", _cmd_tts))
     app.add_handler(CommandHandler("voices", _cmd_voices))

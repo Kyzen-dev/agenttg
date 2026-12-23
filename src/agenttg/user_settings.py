@@ -124,6 +124,29 @@ class UserSettingsStore:
                 rows = await cur.fetchall()
         return [int(row[0]) for row in rows]
 
+    async def known_user_stats(self) -> dict:
+        """آمار فعالیت کاربران شناخته‌شده برای پنل مدیریت (کل، فعال ۲۴س/۷روز، تازه‌ها)."""
+        now = time.time()
+        day_ago = now - 86400
+        week_ago = now - 7 * 86400
+        async with aiosqlite.connect(self._db) as db:
+            async with db.execute(
+                "SELECT COUNT(*), "
+                "COALESCE(SUM(CASE WHEN last_seen >= ? THEN 1 ELSE 0 END), 0), "
+                "COALESCE(SUM(CASE WHEN last_seen >= ? THEN 1 ELSE 0 END), 0), "
+                "COALESCE(SUM(CASE WHEN first_seen >= ? THEN 1 ELSE 0 END), 0) "
+                "FROM known_users",
+                (day_ago, week_ago, week_ago),
+            ) as cur:
+                row = await cur.fetchone()
+        total, active_24h, active_7d, new_7d = row if row else (0, 0, 0, 0)
+        return {
+            "total": int(total or 0),
+            "active_24h": int(active_24h or 0),
+            "active_7d": int(active_7d or 0),
+            "new_7d": int(new_7d or 0),
+        }
+
     async def block(self, user_id: int, reason: str = "") -> None:
         async with aiosqlite.connect(self._db) as db:
             await db.execute(

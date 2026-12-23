@@ -99,6 +99,13 @@ class MessageJournal:
                 rows = await cur.fetchall()
         return [{"user_id": r[0], "name": r[1], "messages": r[2]} for r in rows]
 
+    async def delete_user_messages(self, user_id: int) -> int:
+        """حذف پیام‌های ژورنال‌شدهٔ یک کاربر در گروه‌ها (برای حذف حساب/داده)."""
+        async with aiosqlite.connect(self._db) as db:
+            cur = await db.execute("DELETE FROM messages WHERE user_id=?", (int(user_id),))
+            await db.commit()
+            return int(cur.rowcount or 0)
+
     async def prune(self, days: int = 30) -> int:
         cutoff = time.time() - days * 86400
         async with aiosqlite.connect(self._db) as db:

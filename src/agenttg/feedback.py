@@ -57,6 +57,13 @@ class FeedbackStore:
             ],
         }
 
+    async def delete_user(self, user_id: int) -> int:
+        """حذف بازخوردهای یک کاربر (برای حذف حساب/داده)."""
+        async with aiosqlite.connect(self._db) as db:
+            cur = await db.execute("DELETE FROM feedback WHERE user_id=?", (int(user_id),))
+            await db.commit()
+            return int(cur.rowcount or 0)
+
     async def user_counts(self, user_id: int, days: int = 7) -> dict:
         since = time.time() - days * 86400
         async with aiosqlite.connect(self._db) as db:

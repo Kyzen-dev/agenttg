@@ -7,6 +7,35 @@ from agenttg.agent import Deps
 from agenttg.economy import PACKAGES
 from agenttg.telegram.keyboards import back_row
 
+_REASON_LABELS = {
+    "welcome": "هدیهٔ شروع",
+    "referral_welcome": "هدیهٔ دعوت",
+    "image": "ساخت تصویر",
+    "image_edit": "ویرایش تصویر",
+    "tts": "تبدیل متن به صدا",
+    "stt": "رونویسی صوتی",
+    "self:delete": "حذف حساب",
+    "admin:wipe": "پاک‌سازی توسط مدیریت",
+}
+
+
+def _fa(n: int) -> str:
+    return str(n).translate(str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹"))
+
+
+def _reason_label(reason: str) -> str:
+    if reason in _REASON_LABELS:
+        return _REASON_LABELS[reason]
+    if reason.startswith("stars:"):
+        return "خرید اعتبار با Stars"
+    if reason.startswith("refund:"):
+        return "بازگشت اعتبار"
+    if reason.startswith("referral:"):
+        return "هدیهٔ دعوت دوست"
+    if reason.startswith("admin:"):
+        return "هدیهٔ مدیریت"
+    return reason
+
 
 def buy_keyboard() -> InlineKeyboardMarkup:
     rows = [
@@ -20,12 +49,15 @@ def buy_keyboard() -> InlineKeyboardMarkup:
 async def on_balance(deps: Deps, user_id: int) -> str:
     balance = await deps.credits.balance(user_id) if deps.credits is not None else 0
     rows = await deps.credits.history(user_id, 5) if deps.credits is not None else []
-    lines = [f"⭐ اعتبار شما: {balance} واحد"]
+    lines = [f"⭐ اعتبار شما: {_fa(balance)} واحد"]
     if rows:
         lines.append("\nآخرین تراکنش‌ها:")
         for row in rows:
-            sign = "+" if row["delta"] > 0 else ""
-            lines.append(f"• {sign}{row['delta']} — {row['reason']}")
+            delta = int(row["delta"])
+            sign = "+" if delta > 0 else "-"
+            lines.append(f"• {sign}{_fa(abs(delta))} — {_reason_label(row['reason'])}")
+    else:
+        lines.append("\nهنوز تراکنشی نداری؛ با اولین /start اعتبار هدیه دریافت می‌کنی.")
     lines.append("\nبرای خرید اعتبار /buy را بزن.")
     return "\n".join(lines)
 
@@ -33,7 +65,7 @@ async def on_balance(deps: Deps, user_id: int) -> str:
 async def on_buy(deps: Deps, user_id: int) -> tuple[str, InlineKeyboardMarkup]:
     text = (
         "⭐ خرید اعتبار با Telegram Stars\n\n"
-        "پرداخت امن و آنی؛ اعتبار بلافاصله پس از پرداخت به موجودی‌ات اضافه می‌شود.\n"
+        "پرداخت امن و آنی؛ اعتبار بلافاصله پس از پرداخت به موجودی‌ات اضافه می‌شود و منقضی نمی‌شود.\n"
         "تصویر، صدا و رونویسی هر کدام ۱ اعتبار مصرف می‌کنند."
     )
     return text, buy_keyboard()
@@ -85,7 +117,7 @@ async def apply_successful_payment(deps: Deps, user_id: int, payment) -> str:
             user_id, package["credits"], f"stars:{key}:{user_id}:{charge_id}"
         )
         if not credited:
-            return f"✅ این پرداخت قبلاً ثبت شده است.\n⭐ موجودی: {balance}"
-        return f"✅ پرداخت انجام شد. {package['credits']} اعتبار اضافه شد.\n⭐ موجودی: {balance}"
+            return f"✅ این پرداخت قبلاً ثبت شده است.\n⭐ موجودی: {_fa(balance)}"
+        return f"✅ پرداخت انجام شد. {_fa(package['credits'])} اعتبار اضافه شد.\n⭐ موجودی: {_fa(balance)}"
     balance = await deps.credits.add(user_id, package["credits"], f"stars:{key}")
-    return f"✅ پرداخت انجام شد. {package['credits']} اعتبار اضافه شد.\n⭐ موجودی: {balance}"
+    return f"✅ پرداخت انجام شد. {_fa(package['credits'])} اعتبار اضافه شد.\n⭐ موجودی: {_fa(balance)}"

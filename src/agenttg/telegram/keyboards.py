@@ -188,10 +188,21 @@ def settings_keyboard(
     rows.append([InlineKeyboardButton(f"🤖 مدل من: {model_label}", callback_data="model:pick")])
     rows.append([InlineKeyboardButton("⚙️ شخصی‌سازی Briefing", callback_data="briefing:settings")])
     rows.append([InlineKeyboardButton("📦 خروجی داده‌های من", callback_data="nav:export_send")])
+    rows.append([InlineKeyboardButton("🗑 حذف حساب و داده‌ها", callback_data="account:delete")])
     if is_admin:
         rows.append([InlineKeyboardButton("🤖 تغییر مدل", callback_data="nav:model")])
     rows.append(back_row())
     return InlineKeyboardMarkup(rows)
+
+
+def delete_confirm_keyboard() -> InlineKeyboardMarkup:
+    """تأیید دو مرحله‌ای حذف حساب؛ دکمهٔ انصراف به تنظیمات برمی‌گردد."""
+    return InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton("✅ تأیید حذف کامل", callback_data="account:delete:confirm")],
+            [InlineKeyboardButton("↩️ انصراف", callback_data="account:delete:cancel")],
+        ]
+    )
 
 
 def memory_keyboard(facts: list[MemoryFact]) -> InlineKeyboardMarkup:

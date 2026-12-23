@@ -108,6 +108,13 @@ class ReminderStore:
             await db.commit()
             return cur.rowcount == 1
 
+    async def delete_all(self, user_id: int) -> int:
+        """حذف کامل همهٔ یادآورهای یک کاربر (فعال و غیرفعال)."""
+        async with aiosqlite.connect(self._db) as db:
+            cur = await db.execute("DELETE FROM reminders WHERE user_id=?", (user_id,))
+            await db.commit()
+            return int(cur.rowcount or 0)
+
     async def prune(self, days: int = 30) -> int:
         cutoff = time.time() - days * 86400
         async with aiosqlite.connect(self._db) as db:

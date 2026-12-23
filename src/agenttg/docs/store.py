@@ -192,6 +192,19 @@ class DocumentStore:
             await db.commit()
             return cur.rowcount == 1
 
+    async def delete_all(self, user_id: int) -> int:
+        """حذف همهٔ اسناد و قطعه‌های کاربر؛ تعداد اسناد حذف‌شده را برمی‌گرداند."""
+        async with aiosqlite.connect(self._db) as db:
+            cur = await db.execute("DELETE FROM documents WHERE user_id=?", (user_id,))
+            await db.execute("DELETE FROM chunks WHERE user_id=?", (user_id,))
+            if self._fts_ready:
+                try:
+                    await db.execute("DELETE FROM chunks_fts WHERE user_id=?", (user_id,))
+                except Exception:
+                    pass
+            await db.commit()
+            return int(cur.rowcount or 0)
+
     async def search(self, user_id: int, query: str, limit: int = 5) -> list[dict]:
         norm_query = normalize_persian(query)
         tokens = [t for t in re.findall(r"\w+", norm_query) if len(t) >= 2]

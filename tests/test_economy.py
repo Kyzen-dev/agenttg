@@ -37,6 +37,8 @@ async def test_balance_and_buy_text(settings, tmp_path):
     await deps.credits.ensure_welcome(111)
     text = await on_balance(deps, 111)
     assert "اعتبار" in text
+    assert "۳" in text
+    assert "هدیهٔ شروع" in text
     buy_text, markup = await on_buy(deps, 111)
     assert "Stars" in buy_text
     assert len(markup.inline_keyboard) == len(PACKAGES) + 1  # بسته‌ها + دکمهٔ بازگشت

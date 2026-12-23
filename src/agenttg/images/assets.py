@@ -146,6 +146,24 @@ class ImageAssetStore:
             pass
         return True
 
+    async def delete_all(self, user_id: int) -> int:
+        """حذف همهٔ تصاویر ذخیره‌شدهٔ کاربر (دیتابیس + فایل‌ها)؛ تعداد حذف‌شده را برمی‌گرداند."""
+        async with aiosqlite.connect(self._db) as db:
+            async with db.execute(
+                "SELECT filename FROM image_assets WHERE user_id=?", (int(user_id),)
+            ) as cur:
+                filenames = [r[0] for r in await cur.fetchall()]
+            cur = await db.execute(
+                "DELETE FROM image_assets WHERE user_id=?", (int(user_id),)
+            )
+            await db.commit()
+        for filename in filenames:
+            try:
+                (self._dir / filename).unlink(missing_ok=True)
+            except OSError:
+                pass
+        return int(cur.rowcount or 0)
+
     async def prune(self, user_id: int, keep: int = 30) -> int:
         async with aiosqlite.connect(self._db) as db:
             async with db.execute(
