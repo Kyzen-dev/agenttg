@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import subprocess
 import sys
 import time
@@ -24,6 +25,7 @@ from agenttg.webapp.security import InitDataError, media_token, validate_init_da
 
 ROOT = Path(__file__).resolve().parents[3]
 WEBAPP_STARTED = time.time()
+logger = logging.getLogger(__name__)
 
 
 async def _count_conversations(db_path: Path) -> int:
@@ -197,6 +199,10 @@ def create_webapp(deps: Deps) -> FastAPI:
 
     @app.post("/api/webapp/memories")
     async def add_memory(payload: dict, user: dict = Depends(current_user)):
+        if not is_admin(deps.settings, user["id"]) and not deps.settings.bot.unlimited:
+            allowed, retry_after = deps.rate_limiter.check(user["id"])
+            if not allowed:
+                raise HTTPException(status_code=429, detail=f"لطفاً {retry_after} ثانیه بعد دوباره تلاش کنید")
         text = str(payload.get("text", "")).strip()
         if not text:
             raise HTTPException(status_code=400, detail="متن حافظه خالی است")
@@ -245,9 +251,11 @@ def create_webapp(deps: Deps) -> FastAPI:
                 wav = await CillaVoiceClient(deps.settings.voice.cilla_base_url).synthesize(
                     text, model=model, voice=voice
                 )
-        except VoiceUnavailableError as exc:
-            if charged:
+        except Exception as exc:
+            if charged and deps.credits is not None:
                 await deps.credits.add(user["id"], 1, "refund:webapp_tts")
+            if not isinstance(exc, VoiceUnavailableError):
+                logger.warning("webapp tts failed unexpectedly: %s", exc)
             raise HTTPException(status_code=503, detail="سرویس صوتی در دسترس نیست") from exc
         if deps.voice_assets is not None:
             try:

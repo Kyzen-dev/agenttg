@@ -152,7 +152,8 @@ async def on_tts(deps: Deps, user_id: int, chat_id: int, text: str, model: str, 
     except Exception:
         if charged and not sent_audio:
             await deps.credits.add(user_id, 1, "refund:tts_error")
-        raise
+        logger.exception("tts generation failed unexpectedly")
+        await card.failed("ساخت صدا با خطای غیرمنتظره متوقف شد؛ اگر اعتباری کم شده بود برگشت داده شد.")
     finally:
         if not card.closed:
             await card.failed("ساخت صدا با خطای غیرمنتظره متوقف شد.")

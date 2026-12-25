@@ -32,7 +32,11 @@ def build_core_tools(
         *memory_tools(),
         *reminder_tools(),
         *document_tools(),
-        *youtube_tools(summarizer=youtube_summarizer or utility_model),
+        *youtube_tools(
+            summarizer=youtube_summarizer or utility_model,
+            proxy=settings.tools.youtube_proxy_url,
+            invidious_instances=settings.tools.youtube_invidious_instances or None,
+        ),
         *python_tools(),
         *image_tools(settings, **image_kwargs),
     ]

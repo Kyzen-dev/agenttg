@@ -15,6 +15,7 @@ models:
   onexai_base_url: https://1xai.ir/v1
   base_url: null                     # فقط برای openai-compatible:<model> یا image_base_url
   image_model: gpt-image-2.6-flare   # مدل تصویر 1xai (حداقل ابعاد 1024x1024)
+  image_quality: low                 # low | medium | high | auto — پیشنهاد: low (هزینهٔ رزرو کمتر، خطای 402 کمتر)
   image_edit_style: edits            # edits = /images/edits استاندارد OpenAI
   vision_model: null                 # اختیاری: مدل vision برای تحلیل عکس (مثلاً 1xai:gpt-4o-mini)
   api_key_env_map:
@@ -43,6 +44,8 @@ voice:
 tools:
   tavily_api_key: ${TAVILY_API_KEY}
   image_enabled: false
+  youtube_proxy_url: ${YOUTUBE_PROXY_URL}       # اختیاری: پروکسی HTTP/SOCKS برای دور زدن محدودیت IP یوتیوب
+  youtube_invidious_instances: []               # اختیاری: فهرست URL نمونه‌های Invidious برای جایگزین زیرنویس
 
 webapp:
   enabled: false                     # برای فعال‌سازی HTTPS عمومی لازم است

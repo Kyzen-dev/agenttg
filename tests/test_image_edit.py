@@ -35,6 +35,7 @@ async def test_generate_uses_1xai_endpoint_and_model(tmp_path, monkeypatch):
         payload = json.loads(request.content)
         assert payload["n"] == 2
         assert payload["model"] == "gpt-image-2.6-flare"
+        assert payload["quality"] == "low"
 
 
 async def test_edit_image_uses_openai_edits_multipart(tmp_path, monkeypatch):
@@ -57,6 +58,8 @@ async def test_edit_image_uses_openai_edits_multipart(tmp_path, monkeypatch):
         assert b"make it cinematic" in body
         assert b"gpt-image-2.6-flare" in body
         assert b"1024x1024" in body
+        assert b'name="quality"' in body
+        assert b"\r\n\r\nlow\r\n" in body
 
 
 async def test_edit_image_sends_jpeg_name_and_mime_for_jpeg(tmp_path, monkeypatch):
@@ -98,6 +101,7 @@ async def test_legacy_references_edit_style_still_supported(tmp_path, monkeypatc
         payload = json.loads(route.calls[0].request.content)
         assert payload["input_references"][0].startswith("data:image/png;base64,")
         assert payload["prompt"] == "make it cinematic"
+        assert payload["quality"] == "low"
 
 
 async def test_missing_image_key_raises_persian_error(tmp_path, monkeypatch):
@@ -173,3 +177,108 @@ async def test_generate_timeout_reports_friendly_message(tmp_path, monkeypatch):
         respx.post("https://1xai.ir/v1/images/generations").mock(side_effect=httpx.ReadTimeout("timeout"))
         with pytest.raises(ImageError, match="پاسخ نداد"):
             await ImageClient(s).generate("a cat")
+
+
+async def test_generate_normalizes_nonstandard_portrait_size(tmp_path, monkeypatch):
+    monkeypatch.setenv("ONEXAI_API_KEY", "sk-1xai-test")
+    monkeypatch.setenv("BOT_TOKEN", "t")
+    s = load_settings(make_yaml_with("t", tmp_path))
+    s.models.image_model = "gpt-image-2.6-flare"
+    b64 = base64.b64encode(b"IMG").decode()
+    with respx.mock:
+        route = respx.post("https://1xai.ir/v1/images/generations").mock(
+            return_value=httpx.Response(200, json={"data": [{"b64_json": b64}]})
+        )
+        await ImageClient(s).generate("a cat", size="1024x1280")
+        payload = json.loads(route.calls[0].request.content)
+        assert payload["size"] == "1024x1536"
+        assert payload["quality"] == "low"
+
+
+async def test_generate_explicit_quality_and_low_fallback_on_402(tmp_path, monkeypatch):
+    monkeypatch.setenv("ONEXAI_API_KEY", "sk-1xai-test")
+    monkeypatch.setenv("BOT_TOKEN", "t")
+    s = load_settings(make_yaml_with("t", tmp_path))
+    s.models.image_quality = "high"
+    b64 = base64.b64encode(b"IMG").decode()
+    with respx.mock:
+        route = respx.post("https://1xai.ir/v1/images/generations").mock(
+            side_effect=[
+                httpx.Response(
+                    402,
+                    json={"error": {"message": "Insufficient balance", "code": "insufficient_balance"}},
+                ),
+                httpx.Response(200, json={"data": [{"b64_json": b64}]}),
+            ]
+        )
+        images = await ImageClient(s).generate("a cat")
+    assert images == [b"IMG"]
+    assert route.call_count == 2
+    qualities = [json.loads(call.request.content)["quality"] for call in route.calls]
+    assert qualities == ["high", "low"]
+
+
+async def test_generate_maps_insufficient_balance_without_english_detail(tmp_path, monkeypatch):
+    monkeypatch.setenv("ONEXAI_API_KEY", "sk-1xai-test")
+    monkeypatch.setenv("BOT_TOKEN", "t")
+    s = load_settings(make_yaml_with("t", tmp_path))
+    with respx.mock:
+        respx.post("https://1xai.ir/v1/images/generations").mock(
+            return_value=httpx.Response(
+                402,
+                json={"error": {"message": "Insufficient balance", "code": "insufficient_balance"}},
+            )
+        )
+        with pytest.raises(ImageError) as excinfo:
+            await ImageClient(s).generate("a cat")
+    err = excinfo.value
+    assert err.code == "insufficient_balance"
+    assert err.status == 402
+    assert "اعتبار" in str(err)
+    assert "Insufficient balance" not in str(err)
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "needle"),
+    [
+        (403, "key_capped", "سقف"),
+        (429, "rate_limited", "شلوغ"),
+        (401, "invalid_api_key", "دسترسی"),
+        (500, "upstream_unavailable", "دسترس"),
+    ],
+)
+async def test_generate_maps_known_provider_error_codes(tmp_path, monkeypatch, status, code, needle):
+    monkeypatch.setenv("ONEXAI_API_KEY", "sk-1xai-test")
+    monkeypatch.setenv("BOT_TOKEN", "t")
+    s = load_settings(make_yaml_with("t", tmp_path))
+
+    async def no_sleep(_):
+        return None
+
+    monkeypatch.setattr("agenttg.images.client.asyncio.sleep", no_sleep)
+    with respx.mock:
+        respx.post("https://1xai.ir/v1/images/generations").mock(
+            return_value=httpx.Response(status, json={"error": {"message": "raw detail", "code": code}})
+        )
+        with pytest.raises(ImageError) as excinfo:
+            await ImageClient(s).generate("a cat")
+    assert needle in str(excinfo.value)
+    assert "raw detail" not in str(excinfo.value)
+
+
+async def test_edit_normalizes_size_and_respects_quality(tmp_path, monkeypatch):
+    monkeypatch.setenv("ONEXAI_API_KEY", "sk-1xai-test")
+    monkeypatch.setenv("BOT_TOKEN", "t")
+    s = load_settings(make_yaml_with("t", tmp_path))
+    s.models.image_quality = "medium"
+    with respx.mock:
+        route = respx.post("https://1xai.ir/v1/images/edits").mock(
+            return_value=httpx.Response(
+                200, json={"data": [{"b64_json": base64.b64encode(b"EDITED").decode()}]}
+            )
+        )
+        images = await ImageClient(s).edit(b"PNGDATA", "make it blue", size="1024x1280")
+    assert images == [b"EDITED"]
+    body = route.calls[0].request.content
+    assert b"1024x1536" in body
+    assert b"\r\n\r\nmedium\r\n" in body

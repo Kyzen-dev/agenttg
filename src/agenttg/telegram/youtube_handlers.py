@@ -10,7 +10,13 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 from agenttg.models_registry import build_main_model, build_utility_model
 from agenttg.streaming import format_html
-from agenttg.tools.youtube import extract_video_id, fetch_transcript, timed_transcript_text, transcript_text
+from agenttg.tools.youtube import (
+    extract_video_id,
+    fetch_transcript,
+    timed_transcript_text,
+    transcript_error_message,
+    transcript_text,
+)
 from agenttg.usage import UsageCallback
 
 logger = logging.getLogger(__name__)
@@ -200,13 +206,23 @@ async def handle_youtube_summarize(
     if cache is None:
         await _show(bot, chat_id, "📥 در حال دریافت زیرنویس ویدیو…", None, msg_id)
         try:
-            segments = await fetcher(video_id, ["fa", "en"])
+            if fetcher is fetch_transcript:
+                tools_cfg = getattr(deps.settings, "tools", None)
+                proxy_url = getattr(tools_cfg, "youtube_proxy_url", None) if tools_cfg else None
+                instances = getattr(tools_cfg, "youtube_invidious_instances", None) if tools_cfg else None
+                segments = await fetch_transcript(
+                    video_id,
+                    ["fa", "en"],
+                    proxy=proxy_url,
+                    invidious_instances=instances or [],
+                )
+            else:
+                segments = await fetcher(video_id, ["fa", "en"])
         except Exception as exc:
             logger.warning("youtube fetch failed for %s: %s", video_id, exc)
             await _show(
                 bot, chat_id,
-                "❌ زیرنویس این ویدیو در دسترس نیست یا ویدیو زیرنویس ندارد.\n"
-                "اگر لینک درست است، چند لحظه بعد دوباره تلاش کن.",
+                transcript_error_message(exc),
                 youtube_error_keyboard(video_id), msg_id,
             )
             return False

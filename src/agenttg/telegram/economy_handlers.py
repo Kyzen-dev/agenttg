@@ -89,7 +89,21 @@ async def send_package_invoice(bot, chat_id: int, package_key: str) -> bool:
 
 async def answer_pre_checkout(query) -> None:
     payload = query.invoice_payload or ""
-    if payload.startswith("credits:") and payload.split(":", 1)[1] in PACKAGES:
+    key = payload.split(":", 1)[1] if payload.startswith("credits:") else ""
+    package = PACKAGES.get(key)
+    valid = package is not None
+    if valid:
+        currency = getattr(query, "currency", None)
+        if currency is not None and currency != "XTR":
+            valid = False
+        total_amount = getattr(query, "total_amount", None)
+        if total_amount is not None:
+            try:
+                if int(total_amount) != int(package["stars"]):
+                    valid = False
+            except (TypeError, ValueError):
+                valid = False
+    if valid:
         await query.answer(ok=True)
     else:
         await query.answer(ok=False, error_message="بستهٔ نامعتبر است.")
@@ -112,12 +126,15 @@ async def apply_successful_payment(deps: Deps, user_id: int, payment) -> str:
         or getattr(payment, "provider_payment_charge_id", "")
         or ""
     )
-    if charge_id and hasattr(deps.credits, "add_payment_once"):
+    if hasattr(deps.credits, "add_payment_once"):
+        # حتی اگر شناسهٔ پرداخت خالی باشد، از یک کلید قطعیِ یکتا استفاده می‌کنیم تا
+        # رویداد تکراری همان کاربر/بسته دوباره اعتبار اضافه نکند.
+        unique = charge_id or f"no-charge-{getattr(payment, 'successful_payment_id', '') or 'unknown'}"
         balance, credited = await deps.credits.add_payment_once(
-            user_id, package["credits"], f"stars:{key}:{user_id}:{charge_id}"
+            user_id, package["credits"], f"stars:{key}:{user_id}:{unique}"
         )
         if not credited:
             return f"✅ این پرداخت قبلاً ثبت شده است.\n⭐ موجودی: {_fa(balance)}"
         return f"✅ پرداخت انجام شد. {_fa(package['credits'])} اعتبار اضافه شد.\n⭐ موجودی: {_fa(balance)}"
-    balance = await deps.credits.add(user_id, package["credits"], f"stars:{key}")
+    balance = await deps.credits.add(user_id, package["credits"], f"stars:{key}:{user_id}:{charge_id}")
     return f"✅ پرداخت انجام شد. {_fa(package['credits'])} اعتبار اضافه شد.\n⭐ موجودی: {_fa(balance)}"

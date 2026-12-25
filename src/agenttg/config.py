@@ -12,7 +12,13 @@ from pydantic import BaseModel, Field
 _ENV_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _FULL_ENV_RE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$")
 # این متغیرها اختیاری‌اند؛ نبودنشان خطا نیست (None می‌شوند)
-OPTIONAL_ENV_VARS = {"TAVILY_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY"}
+OPTIONAL_ENV_VARS = {
+    "TAVILY_API_KEY",
+    "OPENAI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "GOOGLE_API_KEY",
+    "YOUTUBE_PROXY_URL",
+}
 
 
 class ConfigError(Exception):
@@ -61,6 +67,7 @@ class ModelsSettings(BaseModel):
     onexai_base_url: str = "https://1xai.ir/v1"
     inline_model: str = "deepseek/deepseek-v4.1-flash:free"
     image_model: str = "gpt-image-2.6-flare"
+    image_quality: Literal["low", "medium", "high", "auto"] = "low"
     image_base_url: str | None = None
     image_api_key_env: str = "ONEXAI_API_KEY"
     image_edit_style: Literal["edits", "references"] = "edits"
@@ -90,6 +97,8 @@ class VoiceSettings(BaseModel):
 class ToolSettings(BaseModel):
     tavily_api_key: str | None = None
     image_enabled: bool = False
+    youtube_proxy_url: str | None = None
+    youtube_invidious_instances: list[str] = Field(default_factory=list)
 
 
 class TelegramActionsSettings(BaseModel):

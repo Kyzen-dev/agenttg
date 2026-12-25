@@ -119,7 +119,9 @@ async def _retrying(coro_factory):
         except RetryAfter as exc:
             if attempt == 2:
                 raise
-            await asyncio.sleep(exc.retry_after)
+            delay = exc.retry_after
+            delay = delay.total_seconds() if hasattr(delay, "total_seconds") else float(delay)
+            await asyncio.sleep(delay)
 
 
 class ResponseStreamer:

@@ -197,7 +197,7 @@ async def _existing_thread_ids(deps: Deps, user_id: int) -> list[str]:
                 "SELECT name FROM sqlite_master WHERE type='table' AND name='checkpoints'"
             ) as cur:
                 if not await cur.fetchone():
-                    return []
+                    return candidates
             async with db.execute(
                 "SELECT DISTINCT thread_id FROM checkpoints WHERE thread_id IN (?, ?) "
                 "OR thread_id LIKE ? OR thread_id LIKE ?",

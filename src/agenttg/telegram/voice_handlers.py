@@ -45,10 +45,15 @@ async def send_voice_reply(deps: Deps, chat_id: int, user_id: int, final_text: s
     model, voice = await _user_tts_prefs(deps, user_id)
     cilla = CillaVoiceClient(deps.settings.voice.cilla_base_url)
     try:
-        await bot.send_chat_action(chat_id, "record_voice")
+        try:
+            await bot.send_chat_action(chat_id, "record_voice")
+        except Exception:
+            pass
         async with deps.voice_lock:
             wav = await cilla.synthesize(spoken, model=model, voice=voice)
-    except VoiceUnavailableError:
+    except Exception as exc:
+        if not isinstance(exc, VoiceUnavailableError):
+            logger.warning("voice reply failed unexpectedly: %s", exc)
         await bot.send_message(chat_id, "🎙 سرویس صوتی در دسترس نیست؛ پاسخ متنی بالا کافی است.")
         return False
     if deps.voice_assets is not None:
@@ -113,10 +118,13 @@ async def on_voice(deps: Deps, chat_id: int, user_id: int, audio_path: Path | st
     try:
         async with deps.voice_lock:
             transcript = (await cilla.transcribe(Path(audio_path))).strip()
-    except VoiceUnavailableError:
+    except Exception as exc:
         if charged:
             await deps.credits.add(user_id, 1, "refund:stt")
-        logger.warning("cilla transcribe unavailable")
+        if isinstance(exc, VoiceUnavailableError):
+            logger.warning("cilla transcribe unavailable")
+        else:
+            logger.warning("cilla transcribe failed unexpectedly: %s", exc)
         await bot.send_message(
             chat_id,
             "🎙 سرویس صوتی در دسترس نیست. لطفاً متن بنویسید یا کمی بعد تلاش کنید.",

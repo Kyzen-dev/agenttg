@@ -2,16 +2,15 @@ from agenttg.telegram.image_handlers import istudio_keyboard, istudio_text, on_i
 
 
 async def test_image_client_n_and_multi_photo(settings, monkeypatch):
-    calls = {}
+    calls = []
 
     class FakeImages:
         def __init__(self, settings):
             pass
 
-        async def generate(self, prompt, model="gpt-image-2.5", size="512x512", n=1):
-            calls["n"] = n
-            calls["size"] = size
-            return [b"PNG1", b"PNG2"]
+        async def generate(self, prompt, model="gpt-image-2.5", size="512x512"):
+            calls.append(size)
+            return [f"PNG{len(calls)}".encode()]
 
     class FakeEngineer:
         async def __call__(self, *a, **k):
@@ -23,7 +22,7 @@ async def test_image_client_n_and_multi_photo(settings, monkeypatch):
     bot = __import__("tests.test_telegram_handlers", fromlist=["FakeBot"]).FakeBot()
     bot.photos = []
     await on_image(deps, 111, 111, "گربه", bot, genre="cinematic", light="golden", aspect="16:9", n=2)
-    assert calls["n"] == 2 and calls["size"] == "1536x1024"
+    assert calls == ["1536x1024", "1536x1024"]
     assert len(bot.photos) == 2
 
 

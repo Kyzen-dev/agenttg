@@ -124,11 +124,17 @@ async def on_inline_query(deps: Deps, query, bot) -> None:
             )
             return
     if not text:
+        username = (getattr(bot, "username", None) or "").lstrip("@")
+        hint = (
+            f"بعد از @{username} سؤالت را بنویس."
+            if username
+            else "نام همین ربات را در حالت inline انتخاب کن و سؤالت را بنویس."
+        )
         await _answer(
             bot,
             query.id,
             [
-                _article("راهنمای استفاده", "بعد از @FjAgentbot سؤالت را بنویس."),
+                _article("راهنمای استفاده", hint),
                 _docs_article(),
                 _upload_article(),
             ],

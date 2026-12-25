@@ -18,6 +18,7 @@ models:
   numes_base_url: https://api.numes.ai/api/v1
   base_url: https://api.hyperapi.cloud/v1
   image_model: gpt-image-2.6-flare
+  image_quality: low
   image_edit_style: edits
   vision_model: 1xai:gpt-4o-mini
   api_key_env_map:
@@ -47,6 +48,8 @@ voice:
 tools:
   tavily_api_key: ${TAVILY_API_KEY}
   image_enabled: true
+  youtube_proxy_url: ${YOUTUBE_PROXY_URL}
+  youtube_invidious_instances: []
 
 # مینی‌اپ فعلاً غیرفعال است (روی Altare Bot Hosting، HTTPS پیش‌فرض وجود ندارد).
 webapp:

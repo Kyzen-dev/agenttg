@@ -51,6 +51,7 @@ from agenttg.telegram.admin_handlers import (
     analytics_text,
     audit_text,
     blocked_text,
+    clear_admin_pending,
     feedback_text,
     handle_admin_text,
     panel_text,
@@ -140,6 +141,10 @@ from agenttg.telegram_actions.server import actions_db_path
 
 logger = logging.getLogger(__name__)
 
+# سقف حجم ورودی‌ها پیش از دانلود (تلگرام Bot API هم دانلود بالای ۲۰ مگابایت را رد می‌کند)
+MAX_PHOTO_BYTES = 5 * 1024 * 1024
+MAX_AUDIO_BYTES = 20 * 1024 * 1024
+
 BASE_COMMANDS = [
     ("start", "شروع و معرفی"),
     ("new", "گفتگوی جدید"),
@@ -147,6 +152,7 @@ BASE_COMMANDS = [
     ("summary", "خلاصهٔ چت گروه"),
     ("groupreport", "گزارش ۷ روز گروه"),
     ("stop", "توقف پاسخ"),
+    ("cancel", "لغو عملیات در انتظار"),
     ("memory", "حافظهٔ من"),
     ("reminders", "یادآورهای من"),
     ("briefing", "اخبار روزانه"),
@@ -765,18 +771,33 @@ async def _on_photo(update, context):
     state = deps.user_state.get(uid, {})
     if update.effective_chat.type != "private" and update.message.photo:
         await _journal_media(context, update, "photo", update.message.photo[-1].file_id, update.message.caption or "")
+    if not update.message.photo:
+        await update.message.reply_text(
+            "🖼 عکسی در پیام پیدا نشد.",
+            reply_markup=back_markup_for(update.effective_chat.id),
+        )
+        return
+    photo = update.message.photo[-1]
+    if (getattr(photo, "file_size", None) or 0) > MAX_PHOTO_BYTES:
+        if state.get("awaiting_image_edit"):
+            state.pop("awaiting_image_edit", None)
+        await update.message.reply_text(
+            "🖼 حجم عکس بیش از حد مجاز (۵ مگابایت) است؛ عکس کوچک‌تری بفرست.",
+            reply_markup=back_markup_for(update.effective_chat.id),
+        )
+        return
     if not state.get("awaiting_image_edit"):
-        if not update.message.photo:
+        tg_file = await photo.get_file()
+        if (getattr(tg_file, "file_size", None) or 0) > MAX_PHOTO_BYTES:
             await update.message.reply_text(
-                "🖼 عکسی در پیام پیدا نشد.",
+                "🖼 حجم عکس بیش از حد مجاز (۵ مگابایت) است؛ عکس کوچک‌تری بفرست.",
                 reply_markup=back_markup_for(update.effective_chat.id),
             )
             return
-        tg_file = await update.message.photo[-1].get_file()
         data = bytes(await tg_file.download_as_bytearray())
-        if len(data) > 5 * 1024 * 1024:
+        if len(data) > MAX_PHOTO_BYTES:
             await update.message.reply_text(
-                "🖼 حجم عکس بیش از حد مجاز است؛ عکس کوچک‌تری بفرست.",
+                "🖼 حجم عکس بیش از حد مجاز (۵ مگابایت) است؛ عکس کوچک‌تری بفرست.",
                 reply_markup=back_markup_for(update.effective_chat.id),
             )
             return
@@ -795,8 +816,14 @@ async def _on_photo(update, context):
 
     path = Path("data/tmp") / f"{uuid4().hex}.jpg"
     path.parent.mkdir(parents=True, exist_ok=True)
-    photo = update.message.photo[-1]
     tg_file = await photo.get_file()
+    if (getattr(tg_file, "file_size", None) or 0) > MAX_PHOTO_BYTES:
+        state.pop("awaiting_image_edit", None)
+        await update.message.reply_text(
+            "🖼 حجم عکس بیش از حد مجاز (۵ مگابایت) است؛ عکس کوچک‌تری بفرست.",
+            reply_markup=back_markup_for(update.effective_chat.id),
+        )
+        return
     await tg_file.download_to_drive(path)
     state.pop("awaiting_image_edit", None)
     try:
@@ -894,7 +921,21 @@ async def _cmd_admin(update, context):
             reply_markup=_private_back_markup(update),
         )
         return
+    clear_admin_pending(deps, update.effective_user.id)
     await update.message.reply_text(await panel_text(deps), reply_markup=admin_keyboard())
+
+
+async def _cmd_cancel(update, context):
+    deps = context.bot_data["deps"]
+    uid = update.effective_user.id
+    clear_admin_pending(deps, uid)
+    state = deps.user_state.setdefault(uid, {})
+    for flag in ("awaiting_tts", "awaiting_image", "awaiting_youtube", "awaiting_stt_text", "awaiting_image_edit"):
+        state.pop(flag, None)
+    await update.message.reply_text(
+        "❎ هر عملیات در انتظار لغو شد.",
+        reply_markup=_private_back_markup(update),
+    )
 
 
 async def _cmd_voice(update, context):
@@ -931,7 +972,19 @@ async def _on_voice(update, context):
     if update.effective_chat.type != "private":
         kind = "voice" if update.message.voice else "audio"
         await _journal_media(context, update, kind, media.file_id, update.message.caption or "")
+    if (getattr(media, "file_size", None) or 0) > MAX_AUDIO_BYTES:
+        await update.message.reply_text(
+            "🎙 حجم فایل صوتی بیش از ۲۰ مگابایت است؛ فایل کوچک‌تری بفرست.",
+            reply_markup=back_markup_for(update.effective_chat.id),
+        )
+        return
     tg_file = await media.get_file()
+    if (getattr(tg_file, "file_size", None) or 0) > MAX_AUDIO_BYTES:
+        await update.message.reply_text(
+            "🎙 حجم فایل صوتی بیش از ۲۰ مگابایت است؛ فایل کوچک‌تری بفرست.",
+            reply_markup=back_markup_for(update.effective_chat.id),
+        )
+        return
     path = Path("data/tmp") / f"{uuid4().hex}.ogg"
     path.parent.mkdir(parents=True, exist_ok=True)
     await tg_file.download_to_drive(path)
@@ -1011,11 +1064,14 @@ async def _on_text(update, context):
     if update.effective_chat.type != "private":
         journal = context.bot_data.get("journal")
         if journal is not None:
-            await journal.record(
-                update.effective_chat.id, message.message_id,
-                update.effective_user.full_name or "", text,
-                user_id=update.effective_user.id,
-            )
+            try:
+                await journal.record(
+                    update.effective_chat.id, message.message_id,
+                    update.effective_user.full_name or "", text,
+                    user_id=update.effective_user.id,
+                )
+            except Exception as exc:
+                logger.debug("journal text record failed: %s", exc)
         bot_username = context.bot.username
         mentioned = bool(bot_username) and f"@{bot_username}" in text
         replied_to_bot = (
@@ -1815,6 +1871,7 @@ def build_application(settings: Settings, deps) -> Application:
     app.add_handler(CommandHandler("yt", _cmd_youtube))
     app.add_handler(CommandHandler("summary", _cmd_summary))
     app.add_handler(CommandHandler("stop", _cmd_stop))
+    app.add_handler(CommandHandler("cancel", _cmd_cancel))
     app.add_handler(CommandHandler("memory", _cmd_memory))
     app.add_handler(CommandHandler("reminders", _cmd_reminders))
     app.add_handler(CommandHandler("briefing", _cmd_briefing))

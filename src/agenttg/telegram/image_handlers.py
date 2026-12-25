@@ -34,9 +34,10 @@ LIGHT_FA = {
     "night": "نور شبانه",
 }
 ASPECTS = ["1:1", "9:16", "16:9", "4:5", "3:4"]
+# gpt-image only accepts the three standard OpenAI sizes; portrait aspects map to 1024x1536.
 SIZES = {
     "1:1": "1024x1024", "9:16": "1024x1536", "16:9": "1536x1024",
-    "4:5": "1024x1280", "3:4": "1152x1536",
+    "4:5": "1024x1536", "3:4": "1024x1536",
 }
 DEFAULT_STUDIO = {"genre": "cinematic", "light": "golden", "aspect": "1:1", "n": 1, "enhance": True}
 
@@ -304,6 +305,25 @@ def _result_keyboard() -> InlineKeyboardMarkup:
     )
 
 
+def _as_image_list(result) -> list[bytes]:
+    if isinstance(result, (list, tuple)):
+        return [bytes(item) for item in result if item]
+    return [bytes(result)] if result else []
+
+
+async def _save_image_asset(
+    deps: Deps, user_id: int, png: bytes, prompt: str,
+    genre: str, light: str, aspect: str, kind: str,
+) -> None:
+    assets = getattr(deps, "image_assets", None)
+    if assets is None:
+        return
+    try:
+        await assets.add(user_id, png, prompt, genre, light, aspect, kind)
+    except Exception as exc:
+        logger.warning("image asset save failed: %s", exc)
+
+
 async def on_image_edit(deps: Deps, user_id: int, chat_id: int, image: bytes, prompt: str, bot) -> None:
     prompt = (prompt or "").strip()
     if not prompt:
@@ -333,48 +353,85 @@ async def on_image_edit(deps: Deps, user_id: int, chat_id: int, image: bytes, pr
             )
             return
     studio = _studio(deps.user_state.setdefault(user_id, {}).get("studio", DEFAULT_STUDIO))
+    aspect = studio.get("aspect") if studio.get("aspect") in SIZES else "1:1"
+    total = max(1, min(int(studio.get("n", 1) or 1), 4))
     charged = (
         not deps.settings.bot.unlimited
         and user_id not in deps.settings.bot.admin_ids
         and deps.credits is not None
     )
     card = await ProgressCard.start(deps, user_id, chat_id, bot, "🖼 ویرایش عکس", "upload_photo")
+    delivered = 0
+    images: list[bytes] = []
+    cancelled = False
+    error_text: str | None = None
     try:
-        await card.stage("آمادهسازی عکس", 1)
-        images = await ImageClient(deps.settings).edit(
-            image,
-            prompt,
-            deps.settings.models.image_model,
-            SIZES[studio["aspect"]],
-            studio["n"],
-        )
-        if card.cancelled():
-            await card.failed("ویرایش توسط کاربر لغو شد")
-            return
-        await card.stage("ارسال نتیجه", 8)
-        for i, png in enumerate(images):
-            markup = _result_keyboard() if i == len(images) - 1 else None
-            await bot.send_photo(
-                chat_id,
-                BytesIO(png),
-                caption=f"🖼 ویرایش: {prompt[:120]}\n{i + 1}/{len(images)}",
-                reply_markup=markup,
+        client = ImageClient(deps.settings)
+        for index in range(total):
+            if card.cancelled():
+                cancelled = True
+                break
+            await card.stage(f"ویرایش تصویر {index + 1}/{total}", min(2 + index, 7))
+            try:
+                result = await client.edit(
+                    image,
+                    prompt,
+                    deps.settings.models.image_model,
+                    SIZES[aspect],
+                )
+            except ImageError as exc:
+                error_text = str(exc)
+                break
+            if card.cancelled():
+                cancelled = True
+                break
+            images.extend(_as_image_list(result))
+
+        if images:
+            await card.stage("ارسال نتیجه", 8)
+            for i, png in enumerate(images):
+                markup = _result_keyboard() if i == len(images) - 1 else None
+                await bot.send_photo(
+                    chat_id,
+                    BytesIO(png),
+                    caption=f"🖼 ویرایش: {prompt[:120]}\n{i + 1}/{total}",
+                    reply_markup=markup,
+                )
+                delivered += 1
+                await _save_image_asset(
+                    deps, user_id, png, prompt, studio["genre"], studio["light"], aspect, "edit"
+                )
+
+        if cancelled:
+            if charged and delivered == 0:
+                await deps.credits.add(user_id, 1, "refund:image_edit")
+            await card.failed(
+                "ویرایش توسط کاربر لغو شد" if delivered == 0
+                else f"ویرایش توسط کاربر لغو شد ({delivered} تصویر ساخته شد)."
             )
-            assets = getattr(deps, "image_assets", None)
-            if assets is not None:
-                try:
-                    await assets.add(
-                        user_id, png, prompt, studio["genre"], studio["light"], studio["aspect"], "edit"
-                    )
-                except Exception as exc:
-                    logger.warning("image asset save failed: %s", exc)
+            return
+        if error_text:
+            if charged and delivered == 0:
+                await deps.credits.add(user_id, 1, "refund:image_edit")
+            await card.failed(
+                error_text if delivered == 0
+                else f"{delivered} از {total} تصویر ساخته شد؛ {error_text}"
+            )
+            return
+        if delivered == 0:
+            raise ImageError("تصویری تولید نشد.")
+        if delivered < total:
+            await card.failed(f"{delivered} از {total} تصویر ساخته شد.")
+            return
         await card.done("🖼 ویرایش تمام شد")
     except ImageError as exc:
-        if charged:
+        if charged and delivered == 0:
             await deps.credits.add(user_id, 1, "refund:image_edit")
         await card.failed(str(exc))
     finally:
         if not card.closed:
+            if charged and delivered == 0:
+                await deps.credits.add(user_id, 1, "refund:image_edit")
             await card.failed("ویرایش با خطای غیرمنتظره متوقف شد.")
 
 
@@ -441,51 +498,80 @@ async def on_image(
     genre = genre if genre in GENRES else "cinematic"
     light = light if light in LIGHTS else "golden"
     aspect = aspect if aspect in ASPECTS else "1:1"
-    n = max(1, min(n, 4))
+    total = max(1, min(int(n or 1), 4))
     card = await ProgressCard.start(deps, user_id, chat_id, bot, "🎬 ساخت تصویر سینمایی", "upload_photo")
     charged = (
         not deps.settings.bot.unlimited
         and user_id not in deps.settings.bot.admin_ids
         and deps.credits is not None
     )
+    delivered = 0
+    images: list[bytes] = []
+    cancelled = False
+    error_text: str | None = None
     try:
         if engineer:
             await card.stage("تقویت پرامپت", 1)
             prompt = await _enhance_prompt(prompt, genre, light, aspect, deps.settings)
         else:
             prompt = _enhance(prompt, genre, light)
-        await card.stage(f"ساخت تصویر ۱/{n}", 2)
-        try:
-            images = await ImageClient(deps.settings).generate(prompt, deps.settings.models.image_model, SIZES[aspect], n=n)
-        except TypeError as exc:
-            if "unexpected keyword argument 'n'" not in str(exc):
-                raise
-            images = await ImageClient(deps.settings).generate(prompt, deps.settings.models.image_model, SIZES[aspect])
-        if card.cancelled():
-            await card.failed("تولید توسط کاربر لغو شد")
-            return
-        await card.stage("ارسال نتیجه", 8)
-        if not isinstance(images, (list, tuple)):
-            images = [images]
-        for i, png in enumerate(images):
-            markup = _result_keyboard() if i == len(images) - 1 else None
-            await bot.send_photo(
-                chat_id,
-                BytesIO(png),
-                caption=f"🎬 {prompt[:120]}\n{GENRE_FA[genre]} · {LIGHT_FA[light]} · {aspect} · {i + 1}/{len(images)}",
-                reply_markup=markup,
+        client = ImageClient(deps.settings)
+        for index in range(total):
+            if card.cancelled():
+                cancelled = True
+                break
+            await card.stage(f"ساخت تصویر {index + 1}/{total}", min(2 + index, 7))
+            try:
+                result = await client.generate(prompt, deps.settings.models.image_model, SIZES[aspect])
+            except ImageError as exc:
+                error_text = str(exc)
+                break
+            if card.cancelled():
+                cancelled = True
+                break
+            images.extend(_as_image_list(result))
+
+        if images:
+            await card.stage("ارسال نتیجه", 8)
+            for i, png in enumerate(images):
+                markup = _result_keyboard() if i == len(images) - 1 else None
+                await bot.send_photo(
+                    chat_id,
+                    BytesIO(png),
+                    caption=f"🎬 {prompt[:120]}\n{GENRE_FA[genre]} · {LIGHT_FA[light]} · {aspect} · {i + 1}/{total}",
+                    reply_markup=markup,
+                )
+                delivered += 1
+                await _save_image_asset(deps, user_id, png, prompt, genre, light, aspect, "generate")
+
+        if cancelled:
+            if charged and delivered == 0:
+                await deps.credits.add(user_id, 1, "refund:image")
+            await card.failed(
+                "تولید توسط کاربر لغو شد" if delivered == 0
+                else f"تولید توسط کاربر لغو شد ({delivered} تصویر ساخته شد)."
             )
-            assets = getattr(deps, "image_assets", None)
-            if assets is not None:
-                try:
-                    await assets.add(user_id, png, prompt, genre, light, aspect, "generate")
-                except Exception as exc:
-                    logger.warning("image asset save failed: %s", exc)
+            return
+        if error_text:
+            if charged and delivered == 0:
+                await deps.credits.add(user_id, 1, "refund:image")
+            await card.failed(
+                error_text if delivered == 0
+                else f"{delivered} از {total} تصویر ساخته شد؛ {error_text}"
+            )
+            return
+        if delivered == 0:
+            raise ImageError("تصویری تولید نشد.")
+        if delivered < total:
+            await card.failed(f"{delivered} از {total} تصویر ساخته شد.")
+            return
         await card.done("🎬 تصویر آماده شد")
     except ImageError as exc:
-        if charged:
+        if charged and delivered == 0:
             await deps.credits.add(user_id, 1, "refund:image")
         await card.failed(str(exc))
     finally:
         if not card.closed:
+            if charged and delivered == 0:
+                await deps.credits.add(user_id, 1, "refund:image")
             await card.failed("ساخت تصویر با خطای غیرمنتظره متوقف شد.")

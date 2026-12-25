@@ -5,10 +5,12 @@
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.error import RetryAfter
 
 from agenttg.agent import Deps
 from agenttg.telegram.account_handlers import erase_user_data
@@ -25,6 +27,16 @@ _FLAGS = (
     "awaiting_admin_block",
     "awaiting_admin_wipe",
 )
+_CANCEL_TOKENS = frozenset({"لغو", "انصراف", "cancel", "/cancel"})
+
+
+def clear_admin_pending(deps: Deps, admin_id: int) -> None:
+    """هر درخواست نیمه‌کارهٔ پنل مدیریت را لغو می‌کند (مثلاً وقتی مالک پنل را باز می‌کند)."""
+    state = deps.user_state.get(admin_id)
+    if not state:
+        return
+    for flag in _FLAGS:
+        state.pop(flag, None)
 
 
 def _fa(n) -> str:
@@ -269,11 +281,21 @@ async def _broadcast(deps: Deps, bot, admin_id: int, body: str) -> str:
     text = f"📣 پیام مدیریت:\n\n{body[:3500]}"
     sent = failed = 0
     for uid in sorted(recipients):
-        try:
-            await bot.send_message(uid, text)
-            sent += 1
-        except Exception:
-            failed += 1
+        for attempt in (1, 2):
+            try:
+                await bot.send_message(uid, text)
+                sent += 1
+                break
+            except RetryAfter as exc:
+                if attempt == 1:
+                    delay = exc.retry_after
+                    delay = delay.total_seconds() if hasattr(delay, "total_seconds") else float(delay)
+                    await asyncio.sleep(delay)
+                    continue
+                failed += 1
+            except Exception:
+                failed += 1
+                break
     await _audit(deps, admin_id, "admin_broadcast", "all", params=f"sent={sent} failed={failed}")
     return f"📣 پیام همگانی فرستاده شد.\n✅ موفق: {_fa(sent)} · ❌ ناموفق: {_fa(failed)}"
 
@@ -347,7 +369,10 @@ async def handle_admin_text(deps: Deps, bot, admin_id: int, chat_id: int, text: 
     state.pop(flag, None)
     if not is_admin(deps.settings, admin_id):
         return None
+    # امکان لغو با «لغو/انصراف» یا /cancel تا پیام بعدی به‌اشتباه مصرف نشود.
     body = (text or "").strip()
+    if body.lower() in _CANCEL_TOKENS:
+        return "❎ عملیات لغو شد؛ به پنل مدیریت برگشتی."
     if flag == "awaiting_admin_grant":
         return await _grant(deps, admin_id, body)
     if flag == "awaiting_admin_broadcast":
