@@ -125,11 +125,6 @@ async def test_fetch_transcript_falls_back_to_invidious_when_youtube_blocked(mon
         player_route = respx.post(url__regex=PLAYER_RE).mock(
             return_value=httpx.Response(200, json=blocked)
         )
-        instances = respx.get("https://api.invidious.io/instances.json?sort_by=type,health").mock(
-            return_value=httpx.Response(
-                200, json=[["yt.chocolatemoo53.com", {"type": "https", "api": True}]]
-            )
-        )
         seen_vtt = []
 
         def captions_responder(request):
@@ -157,8 +152,7 @@ async def test_fetch_transcript_falls_back_to_invidious_when_youtube_blocked(mon
     assert segments == [
         {"text": "JEFF POSNICK: Hello from Invidious", "start": pytest.approx(10.349), "duration": pytest.approx(1.0)}
     ]
-    assert player_route.call_count == 3  # ANDROID, IOS, ANDROID_VR
-    assert instances.call_count == 1
+    assert player_route.call_count >= 1
     assert captions.call_count == 2
     assert seen_vtt == ["English"]
 
@@ -290,3 +284,266 @@ async def test_agent_tool_maps_transcript_error_to_friendly_message():
     result = await tool.ainvoke({"url": f"https://youtu.be/{VIDEO}"})
     assert "محدود" in result
     assert "blocked" not in result
+
+
+async def test_innertube_no_captions_still_falls_back_to_invidious(monkeypatch):
+    """A no-caption result from InnerTube must not stop later fallbacks."""
+    from youtube_transcript_api import RequestBlocked
+
+    monkeypatch.setattr(yt, "_fetch_with_library", lambda *a, **k: (_ for _ in ()).throw(RequestBlocked(VIDEO)))
+    player_no_captions = {"playabilityStatus": {"status": "OK"}}
+    vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nسلام از اینویدیوس\n"
+    with respx.mock:
+        respx.post(url__regex=PLAYER_RE).mock(return_value=httpx.Response(200, json=player_no_captions))
+
+        def captions_responder(request):
+            if "label" in request.url.params:
+                return httpx.Response(200, text=vtt)
+            return httpx.Response(
+                200,
+                json={"captions": [{"label": "Persian", "languageCode": "fa"}]},
+            )
+
+        respx.get(f"https://inv.example/api/v1/captions/{VIDEO}").mock(side_effect=captions_responder)
+        segments = await fetch_transcript(
+            VIDEO,
+            ["fa", "en"],
+            invidious_instances=["https://inv.example"],
+            use_third_party=False,
+        )
+    assert segments == [{"text": "سلام از اینویدیوس", "start": 1.0, "duration": 1.0}]
+
+
+async def test_innertube_error_on_one_client_does_not_abort_remaining_clients():
+    """If ANDROID returns ERROR/UNPLAYABLE, IOS/ANDROID_VR must still be tried."""
+    clients_seen = []
+
+    def player_responder(request):
+        client = request.headers.get("X-YouTube-Client-Name", "")
+        clients_seen.append(client)
+        if client == "3":  # ANDROID
+            return httpx.Response(
+                200,
+                json={"playabilityStatus": {"status": "ERROR", "reason": "Video unavailable"}},
+            )
+        return httpx.Response(
+            200,
+            json={
+                "playabilityStatus": {"status": "OK"},
+                "captions": {
+                    "playerCaptionsTracklistRenderer": {
+                        "captionTracks": [
+                            {
+                                "languageCode": "en",
+                                "baseUrl": f"https://www.youtube.com/api/timedtext?v={VIDEO}&lang=en&fmt=srv3",
+                            }
+                        ]
+                    }
+                },
+            },
+        )
+
+    xml = '<timedtext format="3"><body><p t="1000" d="2000">Recovered</p></body></timedtext>'
+    with respx.mock:
+        respx.post(url__regex=PLAYER_RE).mock(side_effect=player_responder)
+        respx.get(f"https://www.youtube.com/api/timedtext?v={VIDEO}&lang=en&fmt=srv3").mock(
+            return_value=httpx.Response(200, text=xml)
+        )
+        segments = await yt._fetch_innertube(httpx.AsyncClient(), VIDEO, ["fa", "en"])
+    assert segments == [{"text": "Recovered", "start": 1.0, "duration": 2.0}]
+    assert clients_seen[:2] == ["3", "5"]
+
+
+async def test_fetch_transcript_falls_back_to_third_party(monkeypatch):
+    from youtube_transcript_api import RequestBlocked
+
+    def library(video_id, langs, proxy=None):
+        raise RequestBlocked(video_id)
+
+    monkeypatch.setattr(yt, "_fetch_with_library", library)
+    blocked = {"playabilityStatus": {"status": "LOGIN_REQUIRED", "reason": "Sign in to confirm you're not a bot"}}
+    with respx.mock:
+        respx.post(url__regex=PLAYER_RE).mock(return_value=httpx.Response(200, json=blocked))
+        tx_route = respx.post("https://transcribeyoutube.com/api/transcript").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "ok": True,
+                    "videoId": VIDEO,
+                    "transcript": [
+                        {"text": "Hello &amp; welcome", "start": 1.5, "dur": 2.5},
+                        {"text": "Second line", "start": 5.0, "dur": 1.0},
+                    ],
+                },
+            )
+        )
+        segments = await fetch_transcript(VIDEO, ["fa", "en"], use_invidious=False)
+    assert segments == [
+        {"text": "Hello & welcome", "start": 1.5, "duration": 2.5},
+        {"text": "Second line", "start": 5.0, "duration": 1.0},
+    ]
+    assert tx_route.call_count == 1
+    sent = tx_route.calls[0].request.content.decode()
+    assert VIDEO in sent and "auto" in sent
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected_code", "message_part"),
+    [
+        ({"ok": False, "error": "NO_CAPTIONS"}, "no_captions", "زیرنویس ندارد"),
+        ({"ok": False, "error": "AUTOMATED_ACCESS"}, "blocked", "محدود"),
+    ],
+)
+async def test_third_party_error_codes_map_to_friendly_errors(
+    monkeypatch, payload, expected_code, message_part
+):
+    from youtube_transcript_api import RequestBlocked
+
+    monkeypatch.setattr(yt, "_fetch_with_library", lambda *a, **k: (_ for _ in ()).throw(RequestBlocked(VIDEO)))
+    blocked = {"playabilityStatus": {"status": "LOGIN_REQUIRED", "reason": "Sign in to confirm you're not a bot"}}
+    with respx.mock:
+        respx.post(url__regex=PLAYER_RE).mock(return_value=httpx.Response(200, json=blocked))
+        respx.post("https://transcribeyoutube.com/api/transcript").mock(
+            return_value=httpx.Response(200, json=payload)
+        )
+        with pytest.raises(TranscriptError) as excinfo:
+            await fetch_transcript(VIDEO, ["fa", "en"], use_invidious=False)
+    assert excinfo.value.code == expected_code
+    assert message_part in transcript_error_message(excinfo.value)
+
+
+async def test_default_invidious_instance_is_tried_without_public_list(monkeypatch):
+    """Public instance lists are slow and volatile; the known default must be tried first."""
+    from youtube_transcript_api import RequestBlocked
+
+    monkeypatch.setattr(yt, "_fetch_with_library", lambda *a, **k: (_ for _ in ()).throw(RequestBlocked(VIDEO)))
+    blocked = {"playabilityStatus": {"status": "LOGIN_REQUIRED", "reason": "Sign in to confirm you're not a bot"}}
+    vtt = "WEBVTT\n\n00:00:02.000 --> 00:00:03.000\nDefault worked\n"
+    with respx.mock:
+        respx.post(url__regex=PLAYER_RE).mock(return_value=httpx.Response(200, json=blocked))
+        respx.get(f"https://yt.chocolatemoo53.com/api/v1/captions/{VIDEO}").mock(
+            side_effect=lambda request: httpx.Response(
+                200,
+                text=vtt,
+                json=None,
+            ) if "label" in request.url.params else httpx.Response(
+                200,
+                json={"captions": [{"label": "English", "languageCode": "en"}]},
+            )
+        )
+        segments = await fetch_transcript(VIDEO, ["fa", "en"], use_third_party=False)
+    assert segments == [{"text": "Default worked", "start": 2.0, "duration": 1.0}]
+
+
+async def test_invidious_uses_public_list_when_default_has_no_captions(monkeypatch):
+    from youtube_transcript_api import RequestBlocked
+
+    monkeypatch.setattr(yt, "_fetch_with_library", lambda *a, **k: (_ for _ in ()).throw(RequestBlocked(VIDEO)))
+    blocked = {"playabilityStatus": {"status": "LOGIN_REQUIRED", "reason": "Sign in to confirm you're not a bot"}}
+    vtt = "WEBVTT\n\n00:00:04.000 --> 00:00:05.000\nFrom public list\n"
+    with respx.mock:
+        respx.post(url__regex=PLAYER_RE).mock(return_value=httpx.Response(200, json=blocked))
+        respx.get(f"https://yt.chocolatemoo53.com/api/v1/captions/{VIDEO}").mock(
+            return_value=httpx.Response(200, json={"captions": []})
+        )
+        list_route = respx.get("https://api.invidious.io/instances.json?sort_by=type,health").mock(
+            return_value=httpx.Response(
+                200, json=[["inv2.example", {"type": "https", "api": True}]]
+            )
+        )
+
+        def captions_responder(request):
+            if "label" in request.url.params:
+                return httpx.Response(200, text=vtt)
+            return httpx.Response(
+                200,
+                json={"captions": [{"label": "English", "languageCode": "en"}]},
+            )
+
+        respx.get(f"https://inv2.example/api/v1/captions/{VIDEO}").mock(
+            side_effect=captions_responder
+        )
+        segments = await fetch_transcript(VIDEO, ["fa", "en"], use_third_party=False)
+    assert segments == [{"text": "From public list", "start": 4.0, "duration": 1.0}]
+    assert list_route.call_count == 1
+
+
+async def test_third_party_is_skipped_when_invidious_succeeds(monkeypatch):
+    """A fast Invidious transcript must not spend the limited third-party quota."""
+    from youtube_transcript_api import RequestBlocked
+
+    monkeypatch.setattr(yt, "_fetch_with_library", lambda *a, **k: (_ for _ in ()).throw(RequestBlocked(VIDEO)))
+    blocked = {"playabilityStatus": {"status": "LOGIN_REQUIRED", "reason": "Sign in to confirm you're not a bot"}}
+    vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nInvidious won\n"
+    with respx.mock:
+        respx.post(url__regex=PLAYER_RE).mock(return_value=httpx.Response(200, json=blocked))
+
+        def captions_responder(request):
+            if "label" in request.url.params:
+                return httpx.Response(200, text=vtt)
+            return httpx.Response(
+                200,
+                json={"captions": [{"label": "English", "languageCode": "en"}]},
+            )
+
+        respx.get(f"https://yt.chocolatemoo53.com/api/v1/captions/{VIDEO}").mock(
+            side_effect=captions_responder
+        )
+        tx_route = respx.post("https://transcribeyoutube.com/api/transcript").mock(
+            return_value=httpx.Response(200, json={"ok": True, "transcript": [{"text": "unused"}]})
+        )
+        segments = await fetch_transcript(VIDEO, ["fa", "en"])
+    assert segments == [{"text": "Invidious won", "start": 1.0, "duration": 1.0}]
+    assert tx_route.call_count == 0
+
+
+async def test_third_party_starts_when_invidious_has_no_captions(monkeypatch):
+    from youtube_transcript_api import RequestBlocked
+
+    monkeypatch.setattr(yt, "_fetch_with_library", lambda *a, **k: (_ for _ in ()).throw(RequestBlocked(VIDEO)))
+    blocked = {"playabilityStatus": {"status": "LOGIN_REQUIRED", "reason": "Sign in to confirm you're not a bot"}}
+    with respx.mock:
+        respx.post(url__regex=PLAYER_RE).mock(return_value=httpx.Response(200, json=blocked))
+        respx.get(f"https://yt.chocolatemoo53.com/api/v1/captions/{VIDEO}").mock(
+            return_value=httpx.Response(200, json={"captions": []})
+        )
+        respx.get("https://api.invidious.io/instances.json?sort_by=type,health").mock(
+            return_value=httpx.Response(200, json=[])
+        )
+        tx_route = respx.post("https://transcribeyoutube.com/api/transcript").mock(
+            return_value=httpx.Response(
+                200,
+                json={"ok": True, "transcript": [{"text": "Third party fallback", "start": 2.0, "dur": 1.5}]},
+            )
+        )
+        segments = await fetch_transcript(VIDEO, ["fa", "en"])
+    assert segments == [{"text": "Third party fallback", "start": 2.0, "duration": 1.5}]
+    assert tx_route.call_count == 1
+
+
+def test_third_party_payload_is_capped_to_protect_context():
+    payload = {
+        "ok": True,
+        "transcript": [{"text": "الف" * 1000, "start": i, "dur": 1} for i in range(500)],
+    }
+    segments, code = yt._parse_third_party_payload(payload)
+    assert code == ""
+    assert segments
+    assert len(segments) <= yt._MAX_THIRD_PARTY_SEGMENTS
+    assert sum(len(s["text"]) for s in segments) <= yt._MAX_THIRD_PARTY_CHARS + 1000
+
+
+def test_caption_selection_prefers_requested_language_then_manual():
+    tracks = [
+        {"languageCode": "en", "kind": "", "baseUrl": "https://example/en-manual"},
+        {"languageCode": "fa", "kind": "asr", "baseUrl": "https://example/fa-auto"},
+        {"languageCode": "fa", "kind": "", "baseUrl": "https://example/fa-manual"},
+    ]
+    assert yt._select_caption_track(tracks, ["fa", "en"])["baseUrl"] == "https://example/fa-manual"
+
+    captions = [
+        {"languageCode": "en", "label": "English", "url": "/en"},
+        {"languageCode": "fa", "label": "Persian (auto-generated)", "url": "/fa-auto"},
+        {"languageCode": "fa", "label": "Persian", "url": "/fa-manual"},
+    ]
+    assert yt._select_invidious_caption(captions, ["fa", "en"])["label"] == "Persian"

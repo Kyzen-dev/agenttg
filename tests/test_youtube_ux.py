@@ -131,6 +131,32 @@ async def test_handle_summary_success_cache_and_style_switch(settings):
     assert "خلاصهٔ ویدیو" in bot.edits[-1]["text"]
 
 
+async def test_shared_transcript_cache_avoids_refetch_for_another_user(settings, monkeypatch):
+    yt.clear_transcript_cache()
+    deps = make_deps(settings)
+    bot = FakeBot()
+    calls = []
+
+    async def fake_real(video_id, languages, **kwargs):
+        calls.append(video_id)
+        return [{"text": "سلام دنیا", "start": 0.0, "duration": 1.0}]
+
+    monkeypatch.setattr(yt, "fetch_transcript", fake_real)
+    ok = await yt.handle_youtube_summarize(
+        deps, bot, 1, 222, VIDEO, "standard", model=FakeModel(), fetcher=yt.fetch_transcript
+    )
+    assert ok is True
+    assert calls == [VIDEO]
+
+    ok2 = await yt.handle_youtube_summarize(
+        deps, bot, 1, 111, VIDEO, "short", model=FakeModel("خلاصه"),
+        fetcher=yt.fetch_transcript,
+    )
+    assert ok2 is True
+    assert calls == [VIDEO]
+    yt.clear_transcript_cache()
+
+
 async def test_handle_summary_timed_uses_timestamped_material(settings):
     deps = make_deps(settings)
     bot = FakeBot()

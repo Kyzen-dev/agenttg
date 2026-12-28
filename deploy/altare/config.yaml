@@ -50,6 +50,7 @@ tools:
   image_enabled: true
   youtube_proxy_url: ${YOUTUBE_PROXY_URL}
   youtube_invidious_instances: []  # اختیاری: نمونه‌های Invidious برای جایگزین زیرنویس یوتیوب
+  youtube_third_party_fallback: true  # جایگزین عمومی دریافت زیرنویس وقتی یوتیوب/Invidious در دسترس نیست
 
 # مینی‌اپ فعلاً غیرفعال است (روی Altare Bot Hosting، HTTPS پیش‌فرض وجود ندارد).
 webapp:

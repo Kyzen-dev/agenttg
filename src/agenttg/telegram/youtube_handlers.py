@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
+from collections import OrderedDict
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
@@ -121,11 +123,52 @@ async def _show(bot, chat_id: int, text: str, markup=None, edit_message_id: int 
     return getattr(msg, "message_id", None)
 
 
-def _cached_transcript(deps, user_id: int, video_id: str) -> dict | None:
+_TRANSCRIPT_CACHE_TTL = 1800.0
+_TRANSCRIPT_CACHE_MAX = 24
+_TRANSCRIPT_CACHE_MAX_CHARS = 250_000
+_SHARED_TRANSCRIPTS: OrderedDict[str, tuple[float, list[dict], str]] = OrderedDict()
+
+
+def clear_transcript_cache() -> None:
+    _SHARED_TRANSCRIPTS.clear()
+
+
+def _shared_transcript(video_id: str) -> tuple[list[dict], str] | None:
+    entry = _SHARED_TRANSCRIPTS.get(video_id)
+    if entry is None:
+        return None
+    stored_at, segments, text = entry
+    if time.time() - stored_at > _TRANSCRIPT_CACHE_TTL:
+        _SHARED_TRANSCRIPTS.pop(video_id, None)
+        return None
+    _SHARED_TRANSCRIPTS.move_to_end(video_id)
+    return segments, text
+
+
+def _store_shared_transcript(video_id: str, segments: list[dict], text: str) -> None:
+    # Large transcripts are skipped to keep memory bounded; small ones help across users
+    # and avoid spending the limited third-party fallback quota on repeated requests.
+    if len(text) > _TRANSCRIPT_CACHE_MAX_CHARS:
+        return
+    _SHARED_TRANSCRIPTS[video_id] = (time.time(), segments, text)
+    _SHARED_TRANSCRIPTS.move_to_end(video_id)
+    while len(_SHARED_TRANSCRIPTS) > _TRANSCRIPT_CACHE_MAX:
+        _SHARED_TRANSCRIPTS.popitem(last=False)
+
+
+def _cached_transcript(deps, user_id: int, video_id: str, *, use_shared: bool = False) -> dict | None:
     cache = deps.user_state.get(user_id, {}).get("youtube_cache")
     if isinstance(cache, dict) and cache.get("video_id") == video_id and cache.get("segments") is not None:
         return cache
-    return None
+    if not use_shared:
+        return None
+    shared = _shared_transcript(video_id)
+    if shared is None:
+        return None
+    segments, text = shared
+    cache = {"video_id": video_id, "segments": segments, "text": text}
+    deps.user_state.setdefault(user_id, {})["youtube_cache"] = cache
+    return cache
 
 
 async def summarize_video(
@@ -202,19 +245,25 @@ async def handle_youtube_summarize(
         )
         return False
     msg_id = await _show(bot, chat_id, "⏳ در حال بررسی ویدیو…", None, edit_message_id)
-    cache = _cached_transcript(deps, user_id, video_id)
+    use_real_fetch = fetcher is fetch_transcript
+    cache = _cached_transcript(deps, user_id, video_id, use_shared=use_real_fetch)
     if cache is None:
         await _show(bot, chat_id, "📥 در حال دریافت زیرنویس ویدیو…", None, msg_id)
         try:
-            if fetcher is fetch_transcript:
+            if use_real_fetch:
                 tools_cfg = getattr(deps.settings, "tools", None)
                 proxy_url = getattr(tools_cfg, "youtube_proxy_url", None) if tools_cfg else None
                 instances = getattr(tools_cfg, "youtube_invidious_instances", None) if tools_cfg else None
+                use_third_party = (
+                    getattr(tools_cfg, "youtube_third_party_fallback", True)
+                    if tools_cfg else True
+                )
                 segments = await fetch_transcript(
                     video_id,
                     ["fa", "en"],
                     proxy=proxy_url,
                     invidious_instances=instances or [],
+                    use_third_party=use_third_party,
                 )
             else:
                 segments = await fetcher(video_id, ["fa", "en"])
@@ -235,6 +284,8 @@ async def handle_youtube_summarize(
             return False
         cache = {"video_id": video_id, "segments": segments, "text": text}
         deps.user_state.setdefault(user_id, {})["youtube_cache"] = cache
+        if use_real_fetch:
+            _store_shared_transcript(video_id, segments, text)
 
     callbacks = []
     usage_store = getattr(deps, "usage_store", None)

@@ -172,7 +172,7 @@ async def on_istudio_generate(deps: Deps, user_id: int, bot) -> None:
 
 
 def _enhance(prompt: str, genre: str, light: str) -> str:
-    return f"{prompt.strip()} — {GENRE_FA[genre]}، {LIGHT_FA[light]}، جزئیات بالا، ترکیب حرفه ای"
+    return f"{prompt.strip()} — {GENRE_FA[genre]}، {LIGHT_FA[light]}"[:360]
 
 
 async def _enhance_prompt(prompt: str, genre: str, light: str, aspect: str, settings) -> str:

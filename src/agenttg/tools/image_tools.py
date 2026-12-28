@@ -10,13 +10,14 @@ from agenttg.config import Settings
 from agenttg.images.client import ImageClient, ImageError
 
 _SIZES = {"1:1": "1024x1024", "9:16": "1024x1536", "16:9": "1536x1024"}
+_AGENT_PROMPT_MAX_CHARS = 600
 
 
 def image_tools(settings: Settings, *, client_factory=ImageClient) -> list[BaseTool]:
     @tool
     async def generate_image(prompt: str, aspect: str = "1:1", *, runtime: ToolRuntime) -> str:
         """تولید تصویر از توصیف متنی و ارسال آن در همین چت. aspect یکی از 1:1، 9:16، 16:9 است."""
-        text = (prompt or "").strip()
+        text = (prompt or "").strip()[:_AGENT_PROMPT_MAX_CHARS]
         if not text:
             return "⚠️ توصیف تصویر خالی است."
         if not settings.tools.image_enabled:

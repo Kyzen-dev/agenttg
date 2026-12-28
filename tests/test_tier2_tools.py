@@ -253,6 +253,26 @@ async def test_generate_image_tool_admin_exempt_and_disabled(settings):
     assert "⚠️" in disabled
 
 
+async def test_generate_image_tool_caps_prompt_length(settings):
+    bot = FakeImageBot()
+    credits = FakeCredits(balance=0)
+    seen = []
+
+    class CapturingClient:
+        def __init__(self, settings):
+            pass
+
+        async def generate(self, prompt, model, size, n=1):
+            seen.append(prompt)
+            return [b"\x89PNGfake"]
+
+    runtime = _image_runtime(bot, credits, user_id=111)
+    tool = image_tools(settings, client_factory=CapturingClient)[0]
+    result = await tool.coroutine(prompt="گربه " * 400, runtime=runtime)
+    assert "🖼" in result
+    assert seen and len(seen[0]) <= 600
+
+
 def test_build_core_tools_includes_tier2(settings):
     from agenttg.tools import build_core_tools
 

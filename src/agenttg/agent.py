@@ -162,6 +162,7 @@ class Deps:
     model_graphs: dict[str, Any] = field(default_factory=dict)
     model_cache_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     inline_inflight: int = 0
+    inline_tasks: dict[str, asyncio.Task] = field(default_factory=dict)
     model_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     voice_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 

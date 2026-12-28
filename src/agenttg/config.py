@@ -99,6 +99,7 @@ class ToolSettings(BaseModel):
     image_enabled: bool = False
     youtube_proxy_url: str | None = None
     youtube_invidious_instances: list[str] = Field(default_factory=list)
+    youtube_third_party_fallback: bool = True
 
 
 class TelegramActionsSettings(BaseModel):

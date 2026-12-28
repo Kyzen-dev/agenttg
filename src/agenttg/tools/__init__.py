@@ -36,6 +36,7 @@ def build_core_tools(
             summarizer=youtube_summarizer or utility_model,
             proxy=settings.tools.youtube_proxy_url,
             invidious_instances=settings.tools.youtube_invidious_instances or None,
+            use_third_party=settings.tools.youtube_third_party_fallback,
         ),
         *python_tools(),
         *image_tools(settings, **image_kwargs),
