@@ -50,9 +50,16 @@ _KNOWN_SCHEMA = """
 CREATE TABLE IF NOT EXISTS known_users (
     user_id INTEGER PRIMARY KEY,
     first_seen REAL NOT NULL,
-    last_seen REAL NOT NULL
+    last_seen REAL NOT NULL,
+    username TEXT,
+    full_name TEXT
 );
 """
+_KNOWN_META_COLUMNS = ("username", "full_name")
+
+
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 class UserSettingsStore:
@@ -71,6 +78,15 @@ class UserSettingsStore:
                 if column not in columns:
                     try:
                         await db.execute(f"ALTER TABLE user_settings ADD COLUMN {column} TEXT")
+                    except Exception as exc:
+                        if "duplicate column" not in str(exc).lower():
+                            raise
+            async with db.execute("PRAGMA table_info(known_users)") as cur:
+                known_columns = {row[1] for row in await cur.fetchall()}
+            for column in _KNOWN_META_COLUMNS:
+                if column not in known_columns:
+                    try:
+                        await db.execute(f"ALTER TABLE known_users ADD COLUMN {column} TEXT")
                     except Exception as exc:
                         if "duplicate column" not in str(exc).lower():
                             raise
@@ -106,15 +122,25 @@ class UserSettingsStore:
             )
             await db.commit()
 
-    async def touch_user(self, user_id: int) -> None:
-        """ثبت کاربری که در چت خصوصی با ربات تعامل داشته (برای ارسال Briefing روزانه)."""
+    async def touch_user(
+        self,
+        user_id: int,
+        username: str | None = None,
+        full_name: str | None = None,
+    ) -> None:
+        """ثبت کاربری که در چت خصوصی با ربات تعامل داشته (برای Briefing و مدیریت)."""
         now = time.time()
+        clean_username = (username or "").strip().lstrip("@") or None
+        clean_name = (full_name or "").strip() or None
         async with aiosqlite.connect(self._db) as db:
             await db.execute("PRAGMA busy_timeout=10000")
             await db.execute(
-                "INSERT INTO known_users (user_id, first_seen, last_seen) VALUES (?,?,?) "
-                "ON CONFLICT(user_id) DO UPDATE SET last_seen=excluded.last_seen",
-                (int(user_id), now, now),
+                "INSERT INTO known_users (user_id, first_seen, last_seen, username, full_name) "
+                "VALUES (?,?,?,?,?) "
+                "ON CONFLICT(user_id) DO UPDATE SET last_seen=excluded.last_seen, "
+                "username=COALESCE(excluded.username, known_users.username), "
+                "full_name=COALESCE(excluded.full_name, known_users.full_name)",
+                (int(user_id), now, now, clean_username, clean_name),
             )
             await db.commit()
 
@@ -123,6 +149,85 @@ class UserSettingsStore:
             async with db.execute("SELECT user_id FROM known_users ORDER BY user_id") as cur:
                 rows = await cur.fetchall()
         return [int(row[0]) for row in rows]
+
+    async def list_known_user_records(self, limit: int | None = None) -> list[dict]:
+        sql = (
+            "SELECT user_id, first_seen, last_seen, username, full_name "
+            "FROM known_users ORDER BY last_seen DESC, user_id DESC"
+        )
+        params: tuple = ()
+        if limit is not None:
+            sql += " LIMIT ?"
+            params = (int(limit),)
+        async with aiosqlite.connect(self._db) as db:
+            async with db.execute(sql, params) as cur:
+                rows = await cur.fetchall()
+        return [
+            {
+                "user_id": int(row[0]),
+                "first_seen": float(row[1] or 0),
+                "last_seen": float(row[2] or 0),
+                "username": row[3] or "",
+                "full_name": row[4] or "",
+            }
+            for row in rows
+        ]
+
+    async def get_known_user(self, user_id: int) -> dict | None:
+        async with aiosqlite.connect(self._db) as db:
+            async with db.execute(
+                "SELECT user_id, first_seen, last_seen, username, full_name "
+                "FROM known_users WHERE user_id=?",
+                (int(user_id),),
+            ) as cur:
+                row = await cur.fetchone()
+        if not row:
+            return None
+        return {
+            "user_id": int(row[0]),
+            "first_seen": float(row[1] or 0),
+            "last_seen": float(row[2] or 0),
+            "username": row[3] or "",
+            "full_name": row[4] or "",
+        }
+
+    async def search_users(self, query: str, limit: int = 8) -> list[dict]:
+        """جست‌وجو با آیدی عددی دقیق یا بخشی از یوزرنیم/نام؛ همهٔ مقادیر پارامتری‌اند."""
+        text = (query or "").strip()
+        if not text:
+            return []
+        clean = text.lstrip("@")
+        params: list = []
+        if clean.isdigit():
+            where = "user_id = ? OR username LIKE ? ESCAPE '\\' OR full_name LIKE ? ESCAPE '\\'"
+            params.extend([int(clean)])
+            like = f"%{_escape_like(clean)}%"
+            params.extend([like, like])
+        else:
+            where = "username LIKE ? ESCAPE '\\' OR full_name LIKE ? ESCAPE '\\'"
+            like = f"%{_escape_like(clean)}%"
+            params.extend([like, like])
+        params.append(int(limit))
+        async with aiosqlite.connect(self._db) as db:
+            async with db.execute(
+                "SELECT user_id, first_seen, last_seen, username, full_name "
+                f"FROM known_users WHERE {where} ORDER BY last_seen DESC LIMIT ?",
+                params,
+            ) as cur:
+                rows = await cur.fetchall()
+        return [
+            {
+                "user_id": int(row[0]),
+                "first_seen": float(row[1] or 0),
+                "last_seen": float(row[2] or 0),
+                "username": row[3] or "",
+                "full_name": row[4] or "",
+            }
+            for row in rows
+        ]
+
+    async def recent_users(self, limit: int = 8) -> list[dict]:
+        return await self.list_known_user_records(limit=limit)
 
     async def known_user_stats(self) -> dict:
         """آمار فعالیت کاربران شناخته‌شده برای پنل مدیریت (کل، فعال ۲۴س/۷روز، تازه‌ها)."""
@@ -177,6 +282,20 @@ class UserSettingsStore:
             ) as cur:
                 rows = await cur.fetchall()
         return [{"user_id": r[0], "reason": r[1] or "", "ts": r[2]} for r in rows]
+
+    async def count_blocked(self) -> int:
+        async with aiosqlite.connect(self._db) as db:
+            async with db.execute("SELECT COUNT(*) FROM blocked_users") as cur:
+                row = await cur.fetchone()
+        return int(row[0] or 0) if row else 0
+
+    async def blocked_reason(self, user_id: int) -> str | None:
+        async with aiosqlite.connect(self._db) as db:
+            async with db.execute(
+                "SELECT reason FROM blocked_users WHERE user_id=?", (int(user_id),)
+            ) as cur:
+                row = await cur.fetchone()
+        return (row[0] or "") if row else None
 
     async def delete_user(self, user_id: int) -> bool:
         """حذف تنظیمات و وضعیت مسدودی کاربر (برای پاک‌سازی داده توسط ادمین)."""

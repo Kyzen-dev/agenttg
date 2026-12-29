@@ -14,7 +14,11 @@ from agenttg.images.assets import ImageAssetStore
 from agenttg.reminders import ReminderStore
 from agenttg.telegram import app as app_module
 from agenttg.telegram import handlers as h
-from agenttg.telegram.account_handlers import build_user_export, erase_user_data
+from agenttg.telegram.account_handlers import (
+    DELETE_PROMPT_TEXT,
+    build_user_export,
+    erase_user_data,
+)
 from agenttg.telegram.admin_handlers import (
     _broadcast,
     analytics_text,
@@ -332,5 +336,9 @@ def test_settings_keyboard_and_legal_texts_cover_account_deletion():
     assert "/delete" in h.PRIVACY_TEXT
     assert "/delete" in h.TERMS_TEXT
     assert "/export" in h.PRIVACY_TEXT
+    assert "/redeem" in h.HELP_TEXT
+    assert "کد هدیه" in h.START_TEXT
+    assert "تیکت" in h.PRIVACY_TEXT and "تیکت" in h.TERMS_TEXT
+    assert "تیکت" in DELETE_PROMPT_TEXT
     confirm = [b.callback_data for row in delete_confirm_keyboard().inline_keyboard for b in row]
     assert confirm == ["account:delete:confirm", "account:delete:cancel"]

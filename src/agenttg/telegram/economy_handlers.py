@@ -30,6 +30,8 @@ def _reason_label(reason: str) -> str:
         return "خرید اعتبار (پرداخت جایگزین)"
     if reason.startswith("stars:"):
         return "خرید اعتبار با Stars"
+    if reason.startswith("gift:"):
+        return "کد هدیه"
     if reason.startswith("refund:"):
         return "بازگشت اعتبار"
     if reason.startswith("referral:"):
@@ -73,15 +75,30 @@ async def on_balance(deps: Deps, user_id: int) -> str:
 
 
 async def on_buy(deps: Deps, user_id: int) -> tuple[str, InlineKeyboardMarkup]:
-    text = (
-        "⭐ خرید اعتبار — پرداخت سریع و امن\n\n"
-        "۱) Telegram Stars: پرداخت آنی درون‌تلگرامی — دکمهٔ ستارهٔ هر بسته را بزن.\n"
-        "۲) پرداخت جایگزین: کارت‌به‌کارت با تأیید خودکار، درگاه آنلاین (زرین‌پال/زیبال) "
-        "یا USDT-TRC20 — دکمهٔ «💳 تومان» همان بسته را بزن.\n\n"
-        "اعتبار بلافاصله پس از پرداخت موفق اضافه می‌شود و منقضی نمی‌شود.\n"
-        "تصویر، صدا و رونویسی هر کدام ۱ اعتبار مصرف می‌کنند."
+    lines = [
+        "⭐ خرید اعتبار — پرداخت سریع و امن",
+        "",
+        "📦 بسته‌ها:",
+    ]
+    for pkg in PACKAGES.values():
+        lines.append(
+            f"• {pkg['title']} — {_fa(pkg['credits'])} اعتبار · "
+            f"{_fa(pkg['stars'])} ⭐ · {_fa_price(pkg['toman'])} تومان"
+        )
+    lines.extend(
+        [
+            "",
+            "۱) Telegram Stars: پرداخت آنی درون‌تلگرامی — دکمهٔ ستارهٔ هر بسته را بزن.",
+            "۲) پرداخت جایگزین: کارت‌به‌کارت با تأیید خودکار، درگاه آنلاین (زرین‌پال/زیبال) "
+            "یا USDT-TRC20 — دکمهٔ «💳 تومان» همان بسته را بزن.",
+            "",
+            "🏷 کد تخفیف داری؟ در صفحهٔ پرداخت تومانی/رمزارز دکمهٔ «کد تخفیف» را بزن؛ "
+            "کد هدیه را هم با /redeem وارد کن.",
+            "اعتبار بلافاصله پس از پرداخت موفق اضافه می‌شود و منقضی نمی‌شود.",
+            "تصویر، صدا و رونویسی هر کدام ۱ اعتبار مصرف می‌کنند.",
+        ]
     )
-    return text, buy_keyboard()
+    return "\n".join(lines), buy_keyboard()
 
 
 async def send_package_invoice(bot, chat_id: int, package_key: str) -> bool:

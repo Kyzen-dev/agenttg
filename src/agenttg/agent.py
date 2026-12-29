@@ -154,6 +154,8 @@ class Deps:
     )
     credits: Any = None
     payments: Any = None
+    support: Any = None
+    growth: Any = None
     settings_store: Any = None
     voice_assets: Any = None
     usage_store: Any = None

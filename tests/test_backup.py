@@ -16,11 +16,15 @@ def _make_db(path):
 def test_default_db_names_include_new_databases():
     assert "usage.db" in DEFAULT_DB_NAMES
     assert "voice_assets.db" in DEFAULT_DB_NAMES
+    assert "payments.db" in DEFAULT_DB_NAMES
+    assert "support.db" in DEFAULT_DB_NAMES
+    assert "growth.db" in DEFAULT_DB_NAMES
 
 
 def test_run_backup_copies_all_databases_and_voice_assets(tmp_path):
     data = tmp_path / "data"
-    for name in ("agenttg.db", "usage.db", "voice_assets.db"):
+    names = ("agenttg.db", "usage.db", "voice_assets.db", "payments.db", "support.db", "growth.db")
+    for name in names:
         _make_db(data / name)
     assets = data / "voice-assets"
     assets.mkdir(parents=True)
@@ -29,12 +33,12 @@ def test_run_backup_copies_all_databases_and_voice_assets(tmp_path):
     out = run_backup(
         tmp_path,
         data,
-        db_names=("agenttg.db", "usage.db", "voice_assets.db"),
+        db_names=names,
         keep=3,
     )
     assert out is not None
-    assert (out / "usage.db").exists()
-    assert (out / "voice_assets.db").exists()
+    for name in names:
+        assert (out / name).exists()
     assert (out / "voice-assets" / "a.wav").read_bytes() == b"RIFFDATA"
     conn = sqlite3.connect(str(out / "usage.db"))
     try:

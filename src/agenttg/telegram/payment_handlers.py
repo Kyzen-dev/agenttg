@@ -9,6 +9,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 from agenttg.agent import Deps
 from agenttg.economy import PACKAGES
+from agenttg.growth import discount_amounts
 from agenttg.payments import (
     format_card_number,
     format_toman,
@@ -16,10 +17,13 @@ from agenttg.payments import (
     gateway_from_settings,
     notify_order_paid,
     poll_crypto,
+    release_order_promo,
     settle_order,
     verify_online_order,
 )
 from agenttg.telegram.auth import is_admin
+from agenttg.telegram_actions.audit import AuditLog
+from agenttg.telegram_actions.server import actions_db_path
 
 logger = logging.getLogger(__name__)
 
@@ -86,7 +90,13 @@ def method_unavailable_message(settings, method: str) -> str:
     return "این روش پرداخت در دسترس نیست."
 
 
-def methods_keyboard(package_key: str, settings) -> InlineKeyboardMarkup:
+def methods_keyboard(
+    package_key: str,
+    settings,
+    *,
+    promo_available: bool = False,
+    promo_code: str | None = None,
+) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
     for method in ("card", "online", "crypto"):
         title = METHOD_LABELS[method]
@@ -97,6 +107,25 @@ def methods_keyboard(package_key: str, settings) -> InlineKeyboardMarkup:
         else:
             rows.append(
                 [InlineKeyboardButton(f"{title} — غیرفعال", callback_data=f"pay:off:{method}")]
+            )
+    if promo_available:
+        if promo_code:
+            rows.append(
+                [
+                    InlineKeyboardButton(
+                        f"🏷 کد تخفیف فعال: {promo_code} (حذف)",
+                        callback_data=f"pay:promo_clear:{package_key}",
+                    )
+                ]
+            )
+        else:
+            rows.append(
+                [
+                    InlineKeyboardButton(
+                        "🏷 ثبت کد تخفیف",
+                        callback_data=f"pay:promo:{package_key}",
+                    )
+                ]
             )
     rows.append(
         [
@@ -109,18 +138,125 @@ def methods_keyboard(package_key: str, settings) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(rows)
 
 
-async def on_payment_pick(deps: Deps, package_key: str) -> tuple[str, InlineKeyboardMarkup]:
+def _promo_codes_map(deps: Deps, uid: int | None) -> dict:
+    if uid is None:
+        return {}
+    state = deps.user_state.get(uid)
+    if not isinstance(state, dict):
+        return {}
+    codes = state.get("promo_codes")
+    return codes if isinstance(codes, dict) else {}
+
+
+async def _resolve_promo(
+    deps: Deps, uid: int | None, package_key: str
+) -> tuple[dict, str | None]:
+    """Resolve the stored discount for a package, or return a user-facing error."""
+    package = PACKAGES[package_key]
+    base_toman = int(package["toman"])
+    base_usdt = float(package["usdt"])
+    info: dict = {
+        "code": None,
+        "toman": base_toman,
+        "usdt": base_usdt,
+        "base_toman": base_toman,
+        "base_usdt": base_usdt,
+        "meta": {},
+    }
+    growth = getattr(deps, "growth", None)
+    if growth is None or uid is None:
+        return info, None
+    promos = _promo_codes_map(deps, uid)
+    code = promos.get(package_key)
+    if not code:
+        return info, None
+    ok, payload = await growth.check_discount(str(code), int(uid))
+    if not ok:
+        promos.pop(package_key, None)
+        return info, f"⚠️ کد تخفیف اعمال‌شده معتبر نیست: {payload}"
+    assert isinstance(payload, dict)
+    toman, usdt = discount_amounts(package_key, payload)
+    clean = str(payload.get("code") or code).strip().upper()
+    meta = {
+        "promo_code": clean,
+        "base_toman": base_toman,
+        "discounted_toman": toman,
+        "discount_toman": base_toman - toman,
+        "base_usdt": base_usdt,
+        "discounted_usdt": usdt,
+        "discount_usdt": round(base_usdt - usdt, 3),
+    }
+    info.update({"code": clean, "toman": toman, "usdt": usdt, "meta": meta})
+    return info, None
+
+
+async def _reserve_promo(
+    deps: Deps, uid: int, package_key: str, order: dict, promo: dict
+) -> tuple[bool, str]:
+    code = promo.get("code")
+    if not code:
+        return True, ""
+    growth = getattr(deps, "growth", None)
+    if growth is None:
+        return True, ""
+    promos = _promo_codes_map(deps, uid)
+    ok, message = await growth.reserve_discount(
+        str(code), int(uid), order["order_id"], float(order["expires_at"])
+    )
+    # کد پس از ساخت سفارش از حالت انتخاب کاربر برداشته می‌شود؛ مصرف قطعی در رسید ثبت است.
+    promos.pop(package_key, None)
+    return bool(ok), str(message)
+
+
+def _promo_error_markup(package_key: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([_methods_back_row(package_key), _back_buy_row()])
+
+
+def _promo_meta_or_none(promo: dict) -> dict | None:
+    return promo["meta"] if promo.get("meta") else None
+
+
+async def on_payment_pick(
+    deps: Deps, package_key: str, uid: int | None = None
+) -> tuple[str, InlineKeyboardMarkup]:
     package = PACKAGES.get(package_key)
     if package is None:
         return "⚠️ بستهٔ نامعتبر است.", InlineKeyboardMarkup([_back_buy_row()])
     settings = deps.settings
     available = [m for m in ("card", "online", "crypto") if method_available(settings, m)]
+    promo_available = bool(uid is not None and getattr(deps, "growth", None) is not None)
+    promo_code: str | None = None
+    discounted_toman: int | None = None
+    discounted_usdt: float | None = None
+    promo_note = ""
+    if promo_available:
+        promos = _promo_codes_map(deps, uid)
+        stored = promos.get(package_key)
+        if stored:
+            ok, payload = await deps.growth.check_discount(str(stored), int(uid))
+            if ok and isinstance(payload, dict):
+                discounted_toman, discounted_usdt = discount_amounts(package_key, payload)
+                promo_code = str(payload.get("code") or stored).strip().upper()
+            else:
+                promos.pop(package_key, None)
+                promo_note = f"ℹ️ کد تخفیف قبلی معتبر نبود و حذف شد: {payload}\n"
     text = (
         f"💳 پرداخت اعتبار — {package['title']}\n\n"
         f"🎁 اعتبار: {_fa(package['credits'])} واحد\n"
         f"💵 قیمت: {format_toman(package['toman'])} تومان · {format_usdt(package['usdt'])} USDT · "
         f"{_fa(package['stars'])} Stars\n\n"
     )
+    if promo_code and discounted_toman is not None and discounted_usdt is not None:
+        text += (
+            f"{promo_note}"
+            f"🏷 کد تخفیف فعال: {promo_code}\n"
+            f"💵 مبلغ با تخفیف: {format_toman(discounted_toman)} تومان · "
+            f"{format_usdt(discounted_usdt)} USDT\n"
+            "تخفیف روی کارت‌به‌کارت، درگاه آنلاین و USDT اعمال می‌شود؛ "
+            "خرید با Telegram Stars بدون تغییر است.\n\n"
+        )
+    elif promo_available:
+        text += promo_note + "🏷 کد تخفیف داری؟ از دکمهٔ «ثبت کد تخفیف» استفاده کن.\n\n"
     if available:
         text += (
             "روش پرداخت را انتخاب کن:\n"
@@ -134,7 +270,13 @@ async def on_payment_pick(deps: Deps, package_key: str) -> tuple[str, InlineKeyb
             "⚠️ روش‌های پرداخت جایگزین هنوز فعال نشده‌اند؛ می‌توانی همین حالا با "
             "Telegram Stars خرید کنی."
         )
-    return text, methods_keyboard(package_key, settings)
+    markup = methods_keyboard(
+        package_key,
+        settings,
+        promo_available=promo_available,
+        promo_code=promo_code,
+    )
+    return text, markup
 
 
 async def on_pay_card(deps: Deps, uid: int, chat_id: int, package_key: str) -> tuple[str, InlineKeyboardMarkup]:
@@ -148,20 +290,40 @@ async def on_pay_card(deps: Deps, uid: int, chat_id: int, package_key: str) -> t
             InlineKeyboardMarkup([_methods_back_row(package_key), _back_buy_row()]),
         )
     p = deps.settings.payments
+    promo, promo_error = await _resolve_promo(deps, uid, package_key)
+    if promo_error:
+        return promo_error, _promo_error_markup(package_key)
     order = await store.create_order(
         user_id=uid,
         chat_id=chat_id,
         package=package_key,
         credits=int(package["credits"]),
         method="card",
-        amount_toman=int(package["toman"]),
+        amount_toman=int(promo["toman"]),
         ttl_minutes=int(p.card_order_ttl_minutes or 30),
+        meta=_promo_meta_or_none(promo),
     )
     order_id = order["order_id"]
+    reserved, reserve_message = await _reserve_promo(deps, uid, package_key, order, promo)
+    if not reserved:
+        await store.cancel_order(order_id, uid)
+        return (
+            f"⚠️ اعمال کد تخفیف ممکن نشد:\n{reserve_message}",
+            _promo_error_markup(package_key),
+        )
     card_line = format_card_number(p.card_number)
     lines = [
         f"💳 پرداخت کارت‌به‌کارت — {package['title']}",
         "",
+    ]
+    if promo.get("code"):
+        lines += [
+            f"🏷 کد تخفیف: {promo['code']} "
+            f"(تخفیف {format_toman(int(promo['base_toman']) - int(promo['toman']))} تومان)",
+            f"قیمت اصلی: {format_toman(promo['base_toman'])} تومان",
+            "",
+        ]
+    lines += [
         "مبلغ دقیق قابل پرداخت:",
         f"👉 {format_toman(order['amount_toman'])} تومان",
         "",
@@ -215,26 +377,38 @@ async def on_pay_online(deps: Deps, uid: int, chat_id: int, package_key: str) ->
             method_unavailable_message(deps.settings, "online"),
             InlineKeyboardMarkup([_methods_back_row(package_key), _back_buy_row()]),
         )
+    promo, promo_error = await _resolve_promo(deps, uid, package_key)
+    if promo_error:
+        return promo_error, _promo_error_markup(package_key)
     order = await store.create_order(
         user_id=uid,
         chat_id=chat_id,
         package=package_key,
         credits=int(package["credits"]),
         method="online",
-        amount_toman=int(package["toman"]),
+        amount_toman=int(promo["toman"]),
         ttl_minutes=int(p.online_order_ttl_minutes or 30),
         provider=gateway.provider,
+        meta=_promo_meta_or_none(promo),
     )
     order_id = order["order_id"]
+    reserved, reserve_message = await _reserve_promo(deps, uid, package_key, order, promo)
+    if not reserved:
+        await store.cancel_order(order_id, uid)
+        return (
+            f"⚠️ اعمال کد تخفیف ممکن نشد:\n{reserve_message}",
+            _promo_error_markup(package_key),
+        )
     try:
         payment_url, authority = await gateway.request(
             order_id=order_id,
-            amount_toman=int(package["toman"]),
+            amount_toman=int(promo["toman"]),
             description=f"خرید {package['title']} — AgentTg",
         )
     except Exception as exc:
         logger.warning("online gateway request failed: %s", exc)
         await store.set_status(order_id, "failed")
+        await release_order_promo(getattr(deps, "growth", None), order_id)
         message = str(exc) if "درگاه" in str(exc) or "ناموفق" in str(exc) else (
             "ارتباط با درگاه برقرار نشد؛ کمی بعد دوباره تلاش کن."
         )
@@ -250,9 +424,16 @@ async def on_pay_online(deps: Deps, uid: int, chat_id: int, package_key: str) ->
         )
     await store.update_order(order_id, authority=authority, payment_url=payment_url)
     provider_label = _PROVIDER_LABELS.get(gateway.provider, gateway.provider)
+    promo_line = ""
+    if promo.get("code"):
+        promo_line = (
+            f"🏷 کد تخفیف: {promo['code']} (قیمت اصلی: "
+            f"{format_toman(promo['base_toman'])} تومان)\n"
+        )
     text = (
         f"🌐 پرداخت آنلاین — {package['title']}\n\n"
-        f"مبلغ: {format_toman(package['toman'])} تومان\n"
+        f"{promo_line}"
+        f"مبلغ: {format_toman(promo['toman'])} تومان\n"
         f"درگاه: {provider_label}\n"
         f"شناسهٔ سفارش: {order_id}\n\n"
         "روی دکمهٔ «پرداخت آنلاین» بزن. پس از تکمیل پرداخت، درگاه تو را برمی‌گرداند؛ "
@@ -283,19 +464,37 @@ async def on_pay_crypto(deps: Deps, uid: int, chat_id: int, package_key: str) ->
             InlineKeyboardMarkup([_methods_back_row(package_key), _back_buy_row()]),
         )
     p = deps.settings.payments
+    promo, promo_error = await _resolve_promo(deps, uid, package_key)
+    if promo_error:
+        return promo_error, _promo_error_markup(package_key)
     order = await store.create_order(
         user_id=uid,
         chat_id=chat_id,
         package=package_key,
         credits=int(package["credits"]),
         method="crypto",
-        amount_toman=int(package["toman"]),
-        amount_usdt=float(package["usdt"]),
+        amount_toman=int(promo["toman"]),
+        amount_usdt=float(promo["usdt"]),
         ttl_minutes=int(p.crypto_order_ttl_minutes or 60),
+        meta=_promo_meta_or_none(promo),
     )
     order_id = order["order_id"]
+    reserved, reserve_message = await _reserve_promo(deps, uid, package_key, order, promo)
+    if not reserved:
+        await store.cancel_order(order_id, uid)
+        return (
+            f"⚠️ اعمال کد تخفیف ممکن نشد:\n{reserve_message}",
+            _promo_error_markup(package_key),
+        )
+    promo_line = ""
+    if promo.get("code"):
+        promo_line = (
+            f"🏷 کد تخفیف: {promo['code']} (قیمت اصلی: "
+            f"{format_usdt(promo['base_usdt'])} USDT)\n"
+        )
     text = (
         f"₿ پرداخت با USDT — {package['title']}\n\n"
+        f"{promo_line}"
         "مبلغ دقیق قابل ارسال (شبکه TRON/TRC20):\n"
         f"👉 {format_usdt(order['amount_usdt'])} USDT\n\n"
         "آدرس کیف پول (TRC20):\n"
@@ -465,6 +664,7 @@ async def on_pay_cancel(deps: Deps, uid: int, order_id: str) -> tuple[str, Inlin
         )
     changed = await store.cancel_order(order_id, int(order["user_id"]))
     if changed:
+        await release_order_promo(getattr(deps, "growth", None), order_id)
         text = "❌ سفارش لغو شد. اگر قبلاً واریزی انجام داده‌ای، کد پیگیری را با /support بفرست."
     else:
         text = "⚠️ این سفارش قابل لغو نیست."
@@ -562,7 +762,9 @@ async def on_pending_payment_track(deps: Deps, uid: int, text: str, bot=None) ->
     )
 
 
-async def on_admin_payments(deps: Deps, limit: int = 15) -> tuple[str, InlineKeyboardMarkup]:
+async def on_admin_payments(
+    deps: Deps, limit: int = 15, *, can_manage: bool = True
+) -> tuple[str, InlineKeyboardMarkup]:
     store = getattr(deps, "payments", None)
     if store is None:
         return "⚠️ سامانهٔ پرداخت آماده نیست.", InlineKeyboardMarkup([_back_buy_row()])
@@ -585,7 +787,7 @@ async def on_admin_payments(deps: Deps, limit: int = 15) -> tuple[str, InlineKey
             + (f" | کد پیگیری: {order.get('track_code')}" if order.get("track_code") else "")
             + (f" | مرجع: {order.get('ref_code')}" if order.get("ref_code") else "")
         )
-        if status == "awaiting_review" and len(review_rows) < 8:
+        if can_manage and status == "awaiting_review" and len(review_rows) < 8:
             review_rows.append(
                 [
                     InlineKeyboardButton(
@@ -597,14 +799,35 @@ async def on_admin_payments(deps: Deps, limit: int = 15) -> tuple[str, InlineKey
                     ),
                 ]
             )
-    lines.append("\nبرای تأیید/رد دستی، دکمه‌های زیر را بزن.")
+    if can_manage:
+        lines.append("\nبرای تأیید/رد دستی، دکمه‌های زیر را بزن.")
+    else:
+        lines.append(
+            "\n👁 حالت مشاهده: فقط مالک ربات می‌تواند سفارش‌ها را تأیید یا رد کند."
+        )
     rows = review_rows + [[InlineKeyboardButton("🔄 به‌روزرسانی", callback_data="pay:admin_list")]]
     return "\n".join(lines), InlineKeyboardMarkup(rows)
+
+
+async def _record_pay_audit(
+    deps: Deps, admin_id: int, action: str, target: str, params: str = ""
+) -> None:
+    try:
+        audit = AuditLog(actions_db_path(deps.settings))
+        await audit.setup()
+        await audit.record(admin_id, action, str(target), "done", params=params)
+    except Exception as exc:
+        logger.debug("payment audit record failed: %s", exc)
 
 
 async def on_admin_payment_action(
     deps: Deps, order_id: str, admin_id: int, approve: bool, bot=None
 ) -> tuple[str, InlineKeyboardMarkup]:
+    if not is_admin(deps.settings, admin_id):
+        return (
+            "⛔ این عملیات فقط برای مالک ربات است.",
+            InlineKeyboardMarkup([[_admin_list_button()]]),
+        )
     store = getattr(deps, "payments", None)
     if store is None:
         return "⚠️ سامانهٔ پرداخت آماده نیست.", InlineKeyboardMarkup([_back_buy_row()])
@@ -618,6 +841,8 @@ async def on_admin_payment_action(
                 InlineKeyboardMarkup([[_admin_list_button()]]),
             )
         await store.set_status(order_id, "canceled")
+        await release_order_promo(getattr(deps, "growth", None), order_id)
+        await _record_pay_audit(deps, admin_id, "pay_reject", order_id)
         if bot is not None:
             try:
                 await bot.send_message(
@@ -632,11 +857,16 @@ async def on_admin_payment_action(
             InlineKeyboardMarkup([[_admin_list_button()]]),
         )
     result = await settle_order(
-        store, getattr(deps, "credits", None), order, ref_code=f"manual:{admin_id}"
+        store,
+        getattr(deps, "credits", None),
+        order,
+        ref_code=f"manual:{admin_id}",
+        growth=getattr(deps, "growth", None),
     )
     if not result.get("ok"):
         message = result.get("message") or "تأیید سفارش ممکن نشد."
         return f"⚠️ {message}", InlineKeyboardMarkup([[_admin_list_button()]])
+    await _record_pay_audit(deps, admin_id, "pay_approve", order_id)
     if result.get("credited"):
         await notify_order_paid(bot, order, result)
         text = (

@@ -64,6 +64,7 @@ def _resolve(value: Any) -> Any:
 class BotSettings(BaseModel):
     token: str
     admin_ids: list[int] = Field(default_factory=list)
+    support_ids: list[int] = Field(default_factory=list)
     allowed_user_ids: list[int] = Field(default_factory=list)
     public: bool = False
     polling: bool = True

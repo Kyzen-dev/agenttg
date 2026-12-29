@@ -21,8 +21,9 @@ DELETE_PROMPT_TEXT = (
     "با تأیید، این موارد برای همیشه حذف می‌شوند و قابل بازگشت نیستند:\n"
     "• حافظه‌ها، اسناد، یادآورها و نام‌های مستعار\n"
     "• گفتگوهای خصوصی، تصاویر و فایل‌های صوتی تولیدشده\n"
+    "• تیکت‌های پشتیبانی و پیام‌های آن‌ها\n"
     "• تنظیمات شخصی، ثبت کاربری برای Briefing و پیام‌های ژورنال‌شده در گروه‌ها\n\n"
-    "موجودی اعتبارت صفر می‌شود؛ گردش مالی اعتبار برای حسابداری و جلوگیری از سوءاستفادهٔ مجدد از اعتبار هدیه نگه داشته می‌شود.\n\n"
+    "موجودی اعتبارت صفر می‌شود؛ گردش مالی اعتبار، سفارش‌های پرداخت و رکورد مصرف کدهای هدیه/تخفیف برای حسابداری و جلوگیری از سوءاستفاده نگه داشته می‌شود.\n\n"
     "اگر مطمئنی، «تأیید حذف» را بزن."
 )
 
@@ -49,6 +50,8 @@ def delete_done_text(counts: dict) -> str:
         parts.append(f"صدا: {_fa(counts['voice_assets'])}")
     if counts.get("image_assets"):
         parts.append(f"تصویر: {_fa(counts['image_assets'])}")
+    if counts.get("support_tickets"):
+        parts.append(f"تیکت پشتیبانی: {_fa(counts['support_tickets'])}")
     if counts.get("threads"):
         parts.append(f"گفتگو: {_fa(counts['threads'])}")
     if not parts:
@@ -109,6 +112,7 @@ async def build_user_export(deps: Deps, user_id: int, aliases=None) -> dict:
         "voice_assets": [],
         "image_assets": [],
         "aliases": [],
+        "support_tickets": [],
         "feedback": {},
         "usage_30d": {},
     }
@@ -182,6 +186,38 @@ async def build_user_export(deps: Deps, user_id: int, aliases=None) -> dict:
             data["aliases"] = await aliases.list(user_id)
         except Exception as exc:
             logger.debug("export aliases skipped: %s", exc)
+    support = getattr(deps, "support", None)
+    if support is not None and hasattr(support, "list_for_user"):
+        try:
+            tickets = []
+            for ticket in await support.list_for_user(user_id, limit=50):
+                messages = []
+                if hasattr(support, "list_messages"):
+                    try:
+                        for row in await support.list_messages(int(ticket["id"]), limit=100):
+                            messages.append(
+                                {
+                                    "sender": row.get("sender"),
+                                    "body": row.get("body"),
+                                    "ts": row.get("ts"),
+                                }
+                            )
+                    except Exception as exc:
+                        logger.debug("export ticket messages skipped: %s", exc)
+                tickets.append(
+                    {
+                        "id": ticket.get("id"),
+                        "status": ticket.get("status"),
+                        "created_at": ticket.get("created_at"),
+                        "updated_at": ticket.get("updated_at"),
+                        "closed_at": ticket.get("closed_at"),
+                        "last_message": ticket.get("last_message"),
+                        "messages": messages,
+                    }
+                )
+            data["support_tickets"] = tickets
+        except Exception as exc:
+            logger.debug("export support tickets skipped: %s", exc)
     return data
 
 
@@ -265,6 +301,7 @@ async def erase_user_data(
         "voice_assets": 0,
         "image_assets": 0,
         "aliases": 0,
+        "support_tickets": 0,
         "feedback": 0,
         "usage_rows": 0,
         "journal_messages": 0,
@@ -311,6 +348,9 @@ async def erase_user_data(
                     counts["aliases"] += 1
         except Exception as exc:
             logger.debug("erase aliases skipped: %s", exc)
+    support = getattr(deps, "support", None)
+    if support is not None and hasattr(support, "delete_user"):
+        counts["support_tickets"] = await support.delete_user(user_id)
     feedback = getattr(deps, "feedback", None)
     if feedback is not None and hasattr(feedback, "delete_user"):
         counts["feedback"] = await feedback.delete_user(user_id)

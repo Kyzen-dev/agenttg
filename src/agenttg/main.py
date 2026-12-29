@@ -17,10 +17,12 @@ from agenttg.config import Settings, load_env_file, load_settings
 from agenttg.docs.store import DocumentStore, documents_db_path
 from agenttg.economy import CreditStore
 from agenttg.feedback import FeedbackStore
+from agenttg.growth import GrowthStore
 from agenttg.images.assets import ImageAssetStore
 from agenttg.memory import MemoryStore
 from agenttg.payments import PaymentStore, payments_loop
 from agenttg.reminders import ReminderStore, reminder_scheduler_loop, reminders_db_path
+from agenttg.support import SupportStore
 from agenttg.telegram.app import build_application, initialize_runtime
 from agenttg.usage import UsageStore
 from agenttg.user_settings import UserSettingsStore
@@ -66,6 +68,10 @@ async def build_deps(settings: Settings) -> Deps:
     await usage_store.prune()
     feedback_store = FeedbackStore(Path(settings.db.sqlite_path).parent / "feedback.db")
     await feedback_store.setup()
+    support_store = SupportStore(Path(settings.db.sqlite_path).parent / "support.db")
+    await support_store.setup()
+    growth_store = GrowthStore(Path(settings.db.sqlite_path).parent / "growth.db")
+    await growth_store.setup()
     return Deps(
         settings=settings,
         graph=graph,
@@ -80,6 +86,8 @@ async def build_deps(settings: Settings) -> Deps:
         voice_assets=voice_assets,
         usage_store=usage_store,
         feedback=feedback_store,
+        support=support_store,
+        growth=growth_store,
         image_assets=image_assets,
         vision_graph=vision_graph,
         resources=[saver_cm, store_cm],

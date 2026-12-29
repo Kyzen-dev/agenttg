@@ -16,6 +16,7 @@ import logging
 import re
 import secrets
 import time
+from datetime import datetime
 from email import policy
 from pathlib import Path
 from uuid import uuid4
@@ -150,9 +151,11 @@ class PaymentStore:
         amount_usdt: float | None = None,
         ttl_minutes: int = 30,
         provider: str | None = None,
+        meta: dict | None = None,
+        order_id: str | None = None,
     ) -> dict:
         now = time.time()
-        order_id = f"ord-{uuid4().hex[:10]}"
+        order_id = order_id or f"ord-{uuid4().hex[:10]}"
         usdt_units: int | None = None
         if method == "card" and amount_toman is not None:
             amount_toman = await self._unique_card_amount(int(amount_toman), now)
@@ -178,7 +181,7 @@ class PaymentStore:
                     amount_usdt,
                     usdt_units,
                     provider,
-                    json.dumps({}, ensure_ascii=False),
+                    json.dumps(meta or {}, ensure_ascii=False),
                     now,
                     now,
                     expires_at,
@@ -377,6 +380,150 @@ class PaymentStore:
         finally:
             await db.close()
         return [dict(row) for row in rows]
+
+    async def search(
+        self, query: str, status: str | None = None, limit: int = 20
+    ) -> list[dict]:
+        """جست‌وجوی سفارش‌ها با شناسه، کاربر، بسته، روش یا کد پیگیری (پارامتری)."""
+        text = (query or "").strip()
+        limit = max(1, int(limit))
+        conditions: list[str] = []
+        params: list = []
+        if text:
+            like = "%" + text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            conditions.append(
+                "(order_id LIKE ? ESCAPE '\\' OR package LIKE ? ESCAPE '\\' "
+                "OR method LIKE ? ESCAPE '\\' OR track_code LIKE ? ESCAPE '\\' "
+                "OR ref_code LIKE ? ESCAPE '\\' OR tx_hash LIKE ? ESCAPE '\\')"
+            )
+            params.extend([like] * 6)
+            if text.lstrip("-").isdigit():
+                conditions[-1] = "(" + conditions[-1] + " OR user_id = ?)"
+                params.append(int(text))
+        if status:
+            conditions.append("status = ?")
+            params.append(status)
+        where = (" WHERE " + " AND ".join(conditions)) if conditions else ""
+        params.append(limit)
+        db = await self._connect()
+        try:
+            async with db.execute(
+                f"SELECT * FROM orders{where} ORDER BY created_at DESC LIMIT ?", params
+            ) as cur:
+                rows = await cur.fetchall()
+        finally:
+            await db.close()
+        return [dict(row) for row in rows]
+
+    async def revenue_stats(self, now: float | None = None) -> dict:
+        """خلاصهٔ درآمد تومانی/USDT و سفارش‌های پرداخت‌شده/در انتظار برای پنل مدیریت."""
+        now = time.time() if now is None else now
+        today_start = (
+            datetime.fromtimestamp(now)
+            .astimezone()
+            .replace(hour=0, minute=0, second=0, microsecond=0)
+            .timestamp()
+        )
+        week_start = now - 7 * 86400
+        month_start = now - 30 * 86400
+        paid_ts = "COALESCE(paid_at, updated_at, created_at)"
+        db = await self._connect()
+        try:
+            async def _sum_since(start: float | None) -> tuple[int, int]:
+                if start is None:
+                    sql = (
+                        "SELECT COALESCE(SUM(amount_toman), 0), COUNT(*) FROM orders "
+                        "WHERE status='paid'"
+                    )
+                    args: tuple = ()
+                else:
+                    sql = (
+                        "SELECT COALESCE(SUM(amount_toman), 0), COUNT(*) FROM orders "
+                        f"WHERE status='paid' AND {paid_ts} >= ?"
+                    )
+                    args = (start,)
+                async with db.execute(sql, args) as cur:
+                    row = await cur.fetchone()
+                return int(row[0] or 0), int(row[1] or 0)
+
+            today_sum, paid_today = await _sum_since(today_start)
+            week_sum, paid_7d = await _sum_since(week_start)
+            month_sum, paid_30d = await _sum_since(month_start)
+            async with db.execute(
+                "SELECT COALESCE(SUM(amount_usdt), 0) FROM orders "
+                f"WHERE status='paid' AND method='crypto' AND {paid_ts} >= ?",
+                (month_start,),
+            ) as cur:
+                row = await cur.fetchone()
+            usdt_30d = round(float(row[0] or 0), 6) if row else 0.0
+            async with db.execute(
+                "SELECT status, COUNT(*) FROM orders "
+                "WHERE status IN ('pending', 'awaiting_review') GROUP BY status"
+            ) as cur:
+                status_rows = await cur.fetchall()
+            counts = {str(r[0]): int(r[1] or 0) for r in status_rows}
+            async with db.execute(
+                "SELECT method, COUNT(*), COALESCE(SUM(amount_toman), 0), "
+                "COALESCE(SUM(amount_usdt), 0) FROM orders "
+                f"WHERE status='paid' AND {paid_ts} >= ? GROUP BY method",
+                (month_start,),
+            ) as cur:
+                method_rows = await cur.fetchall()
+            by_method_30d = {
+                str(r[0]): {
+                    "count": int(r[1] or 0),
+                    "toman": int(r[2] or 0),
+                    "usdt": round(float(r[3] or 0), 6),
+                }
+                for r in method_rows
+            }
+            async with db.execute(
+                "SELECT package, COUNT(*), COALESCE(SUM(amount_toman), 0) FROM orders "
+                f"WHERE status='paid' AND {paid_ts} >= ? GROUP BY package",
+                (month_start,),
+            ) as cur:
+                package_rows = await cur.fetchall()
+            by_package_30d = {
+                str(r[0]): {"count": int(r[1] or 0), "toman": int(r[2] or 0)}
+                for r in package_rows
+            }
+        finally:
+            await db.close()
+        return {
+            "today": today_sum,
+            "revenue_7d": week_sum,
+            "revenue_30d": month_sum,
+            "paid_today": paid_today,
+            "paid_7d": paid_7d,
+            "paid_30d": paid_30d,
+            "usdt_30d": usdt_30d,
+            "pending": counts.get("pending", 0),
+            "awaiting_review": counts.get("awaiting_review", 0),
+            "by_method_30d": by_method_30d,
+            "by_package_30d": by_package_30d,
+        }
+
+    async def paid_user_ids(self) -> list[int]:
+        db = await self._connect()
+        try:
+            async with db.execute(
+                "SELECT DISTINCT user_id FROM orders WHERE status='paid' ORDER BY user_id"
+            ) as cur:
+                rows = await cur.fetchall()
+        finally:
+            await db.close()
+        return [int(r[0]) for r in rows]
+
+    async def paid_counts_by_user(self) -> dict[int, int]:
+        db = await self._connect()
+        try:
+            async with db.execute(
+                "SELECT user_id, COUNT(*) FROM orders WHERE status='paid' GROUP BY user_id"
+            ) as cur:
+                rows = await cur.fetchall()
+        finally:
+            await db.close()
+        return {int(r[0]): int(r[1] or 0) for r in rows}
 
     async def find_card_order(self, amount_toman: int, now: float | None = None) -> dict | None:
         now = time.time() if now is None else now
@@ -704,6 +851,63 @@ def gateway_from_settings(settings) -> OnlineGateway | None:
 # ---------------------------------------------------------------- settlement helpers
 
 
+def order_meta(order: dict | None) -> dict:
+    """Parse the JSON ``meta`` column of an order safely."""
+    raw = (order or {}).get("meta")
+    if isinstance(raw, dict):
+        return raw
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+async def release_order_promo(growth, order_id: str) -> bool:
+    """Release a reserved discount code for an order (cancel/failure/expiry)."""
+    if growth is None or not order_id:
+        return False
+    try:
+        return bool(await growth.release_redemption(order_id))
+    except Exception as exc:
+        logger.warning("promo release failed for %s: %s", order_id, exc)
+        return False
+
+
+async def confirm_order_promo(growth, order: dict) -> bool:
+    """Confirm the discount redemption attached to a settled order (idempotent)."""
+    if growth is None:
+        return False
+    meta = order_meta(order)
+    code = meta.get("promo_code")
+    if not code:
+        return False
+    try:
+        return bool(
+            await growth.confirm_redemption(str(code), int(order["user_id"]), order["order_id"])
+        )
+    except Exception as exc:
+        logger.warning("promo confirm failed for %s: %s", order.get("order_id"), exc)
+        return False
+
+
+async def expire_pending_orders(deps) -> int:
+    """Expire stale pending orders and release their expired discount reservations."""
+    store = getattr(deps, "payments", None)
+    if store is None:
+        return 0
+    expired = await store.expire_orders()
+    growth = getattr(deps, "growth", None)
+    if growth is not None:
+        try:
+            await growth.release_expired_reservations()
+        except Exception as exc:
+            logger.warning("promo reservation expiry sweep failed: %s", exc)
+    return expired
+
+
 async def settle_order(
     store: PaymentStore,
     credits,
@@ -711,6 +915,7 @@ async def settle_order(
     *,
     ref_code: str | None = None,
     tx_hash: str | None = None,
+    growth=None,
 ) -> dict:
     """Idempotently credit an order and mark it paid."""
     order_id = order["order_id"]
@@ -720,6 +925,7 @@ async def settle_order(
     fresh = await store.get(order_id) or order
     if fresh.get("status") == "paid":
         balance = await credits.balance(user_id)
+        await confirm_order_promo(growth, fresh)
         return {
             "ok": True,
             "credited": False,
@@ -740,6 +946,7 @@ async def settle_order(
         user_id, int(fresh["credits"]), f"order:{order_id}"
     )
     paid_now = await store.mark_paid(order_id, ref_code=ref_code, tx_hash=tx_hash)
+    await confirm_order_promo(growth, fresh)
     updated = await store.get(order_id) or fresh
     return {
         "ok": True,
@@ -807,7 +1014,11 @@ async def verify_online_order(deps, order: dict) -> dict:
     if not ok:
         return {"ok": False, "message": message or "پرداخت تأیید نشد.", "order": fresh}
     result = await settle_order(
-        store, getattr(deps, "credits", None), fresh, ref_code=ref_code or None
+        store,
+        getattr(deps, "credits", None),
+        fresh,
+        ref_code=ref_code or None,
+        growth=getattr(deps, "growth", None),
     )
     result["order"] = await store.get(fresh["order_id"]) or fresh
     return result
@@ -842,11 +1053,13 @@ async def handle_online_callback(deps, params: dict) -> dict:
         status = _param(params, "Status", "status").strip().upper()
         if status and status != "OK":
             await store.set_status(order["order_id"], "failed")
+            await release_order_promo(getattr(deps, "growth", None), order["order_id"])
             return {"ok": False, "order": order, "message": "پرداخت در درگاه لغو شد."}
     elif provider == "zibal":
         success = _param(params, "success", "status").strip()
         if success in ("0", "false", "False", "NOK"):
             await store.set_status(order["order_id"], "failed")
+            await release_order_promo(getattr(deps, "growth", None), order["order_id"])
             return {"ok": False, "order": order, "message": "پرداخت در درگاه لغو شد."}
 
     return await verify_online_order(deps, order)
@@ -894,6 +1107,7 @@ async def process_card_sms(
         getattr(deps, "credits", None),
         order,
         ref_code=info.get("tracking") or None,
+        growth=getattr(deps, "growth", None),
     )
     await store.set_message_order(source, key, order["order_id"])
     if result.get("credited"):
@@ -1145,7 +1359,12 @@ async def poll_crypto(deps, bot) -> list[dict]:
             results.append({"ok": True, "matched": False, "tx_id": tx_id, "value": value})
             continue
         settle = await settle_order(
-            store, getattr(deps, "credits", None), order, ref_code=tx_id, tx_hash=tx_id
+            store,
+            getattr(deps, "credits", None),
+            order,
+            ref_code=tx_id,
+            tx_hash=tx_id,
+            growth=getattr(deps, "growth", None),
         )
         await store.set_message_order("crypto", key, order["order_id"])
         if settle.get("credited"):
@@ -1175,7 +1394,7 @@ async def payments_loop(deps, bot) -> None:
         try:
             if now - last_expire >= 60:
                 last_expire = now
-                await store.expire_orders()
+                await expire_pending_orders(deps)
             p = deps.settings.payments
             if (
                 p.card_ready

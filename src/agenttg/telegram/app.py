@@ -47,18 +47,12 @@ from agenttg.telegram.account_handlers import (
 )
 from agenttg.telegram.admin_handlers import (
     admin_keyboard,
-    admin_sub_keyboard,
-    analytics_text,
-    audit_text,
-    blocked_text,
     clear_admin_pending,
-    feedback_text,
+    handle_admin_callback,
     handle_admin_text,
     panel_text,
-    usage_text,
-    users_text,
 )
-from agenttg.telegram.auth import AuthMiddleware, is_admin
+from agenttg.telegram.auth import AuthMiddleware, is_admin, is_staff, is_support
 from agenttg.telegram.document_handlers import on_docs, on_document, on_forgetdoc
 from agenttg.telegram.economy_handlers import (
     answer_pre_checkout,
@@ -124,8 +118,20 @@ from agenttg.telegram.payment_handlers import (
     on_payment_pick,
     on_pending_payment_track,
 )
+from agenttg.telegram.promo_handlers import (
+    on_pay_promo_clear,
+    on_pay_promo_prompt,
+    on_promo_code_input,
+    redeem_command,
+)
 from agenttg.telegram.reminder_handlers import on_cancel_reminder, on_reminders
 from agenttg.telegram.summary_handlers import on_summary
+from agenttg.telegram.support_handlers import (
+    handle_support_reply_to_message,
+    handle_ticket_input,
+    submit_user_support,
+    support_prompt,
+)
 from agenttg.telegram.tts_handlers import VOICES, on_pending_tts, on_tts, tts_model_keyboard
 from agenttg.telegram.voice_studio_handlers import (
     on_voice_studio,
@@ -185,6 +191,7 @@ BASE_COMMANDS = [
     ("export", "خروجی داده‌های من"),
     ("delete", "حذف حساب و داده‌های من"),
     ("support", "پشتیبانی و بازخورد"),
+    ("redeem", "ثبت کد هدیه"),
     ("terms", "شرایط استفاده"),
     ("privacy", "حریم خصوصی"),
     ("alias", "نام مستعار مخاطب"),
@@ -197,10 +204,17 @@ ADMIN_EXTRA = [
     ("payments", "سفارش‌های پرداخت"),
     ("admin", "پنل مدیریت"),
 ]
+SUPPORT_EXTRA = [
+    ("admin", "پنل مدیریت"),
+]
 
 
-def commands_for(is_admin: bool) -> list[tuple[str, str]]:
-    return BASE_COMMANDS + (ADMIN_EXTRA if is_admin else [])
+def commands_for(is_admin: bool, is_support: bool = False) -> list[tuple[str, str]]:
+    if is_admin:
+        return BASE_COMMANDS + ADMIN_EXTRA
+    if is_support:
+        return BASE_COMMANDS + SUPPORT_EXTRA
+    return BASE_COMMANDS
 
 
 def _start_kb(deps, chat_id: int | None = None) -> InlineKeyboardMarkup:
@@ -331,6 +345,14 @@ async def _post_init(app: Application) -> None:
         await app.bot.set_my_commands(
             [BotCommand(c, d) for c, d in commands_for(True)],
             scope=BotCommandScopeChat(chat_id=admin_id),
+        )
+    admin_set = set(settings.bot.admin_ids)
+    for support_id in settings.bot.support_ids:
+        if support_id in admin_set:
+            continue
+        await app.bot.set_my_commands(
+            [BotCommand(c, d) for c, d in commands_for(False, is_support=True)],
+            scope=BotCommandScopeChat(chat_id=support_id),
         )
     if settings.webapp.enabled and settings.webapp.public_url.startswith("https://"):
         from telegram import MenuButtonWebApp, WebAppInfo
@@ -484,8 +506,14 @@ async def _cmd_invite(update, context):
     uid = update.effective_user.id
     username = getattr(context.bot, "username", None)
     if username:
+        link = f"https://t.me/{username}?start=ref_{uid}"
         text = (
-            f"🔗 لینک دعوت اختصاصی تو:\nhttps://t.me/{username}?start=ref_{uid}\n\n"
+            "🤝 دوستانت را دعوت کن — هر دو طرف هدیه می‌گیرید!\n\n"
+            f"🔗 لینک دعوت اختصاصی تو:\n{link}\n\n"
+            "📋 این پیام آماده را برای دوستانت بفرست:\n"
+            "«بیا از دستیار هوشمند فارسی‌زبان تلگرام استفاده کنیم؛ گفتگو و تحقیق زنده، "
+            "حافظهٔ شخصی، خلاصهٔ یوتیوب و ساخت تصویر و صدا. با این لینک شروع کن تا "
+            f"هر دو نفر ۱ اعتبار هدیه بگیریم:\n{link}»\n\n"
             "هر دوست جدیدی که با این لینک وارد شود، هم تو و هم او ۱ اعتبار هدیه می‌گیرید."
         )
     else:
@@ -611,8 +639,23 @@ async def _cmd_privacy(update, context):
 
 async def _cmd_support(update, context):
     deps = context.bot_data["deps"]
-    text = await forward_support(
-        deps, context.bot, update.effective_user, " ".join(context.args or [])
+    body = " ".join(context.args or []) if context.args else ""
+    if getattr(deps, "support", None) is None:
+        text = await forward_support(deps, context.bot, update.effective_user, body)
+        await update.message.reply_text(text, reply_markup=_private_back_markup(update))
+        return
+    if body.strip():
+        text = await submit_user_support(deps, context.bot, update.effective_user, body)
+        await update.message.reply_text(text, reply_markup=_private_back_markup(update))
+        return
+    prompt_text, markup = await support_prompt(deps, update.effective_user.id)
+    await update.message.reply_text(prompt_text, reply_markup=markup)
+
+
+async def _cmd_redeem(update, context):
+    deps = context.bot_data["deps"]
+    text = await redeem_command(
+        deps, update.effective_user, " ".join(context.args or [])
     )
     await update.message.reply_text(text, reply_markup=_private_back_markup(update))
 
@@ -1032,14 +1075,18 @@ async def _cmd_audit(update, context):
 
 async def _cmd_admin(update, context):
     deps = context.bot_data["deps"]
-    if not is_admin(deps.settings, update.effective_user.id):
+    uid = update.effective_user.id
+    if not is_staff(deps.settings, uid):
         await update.message.reply_text(
-            "⛔ فقط مالک ربات می‌تواند از پنل مدیریت استفاده کند.",
+            "⛔ فقط ادمین یا پشتیبان ربات می‌توانند از پنل مدیریت استفاده کنند.",
             reply_markup=_private_back_markup(update),
         )
         return
-    clear_admin_pending(deps, update.effective_user.id)
-    await update.message.reply_text(await panel_text(deps), reply_markup=admin_keyboard())
+    clear_admin_pending(deps, uid)
+    role = "admin" if is_admin(deps.settings, uid) else "support"
+    await update.message.reply_text(
+        await panel_text(deps), reply_markup=admin_keyboard(role)
+    )
 
 
 async def _cmd_cancel(update, context):
@@ -1054,6 +1101,7 @@ async def _cmd_cancel(update, context):
         "awaiting_stt_text",
         "awaiting_image_edit",
         "awaiting_payment_track",
+        "awaiting_promo_code",
     ):
         state.pop(flag, None)
     await update.message.reply_text(
@@ -1150,6 +1198,10 @@ async def _on_text(update, context):
         return
     uid = user.id
     if update.effective_chat.type == "private":
+        if deps.user_state.get(uid, {}).get("awaiting_support_message"):
+            reply = await handle_ticket_input(deps, context.bot, user, text)
+            await message.reply_text(reply, reply_markup=InlineKeyboardMarkup([back_row()]))
+            return
         handled_admin = await handle_admin_text(
             deps,
             context.bot,
@@ -1159,13 +1211,32 @@ async def _on_text(update, context):
             aliases=context.bot_data.get("aliases"),
         )
         if handled_admin is not None:
-            await message.reply_text(handled_admin, reply_markup=admin_keyboard())
+            if isinstance(handled_admin, tuple):
+                reply_text, reply_markup = handled_admin
+            else:
+                role = "admin" if is_admin(deps.settings, uid) else "support"
+                reply_text, reply_markup = handled_admin, admin_keyboard(role)
+            await message.reply_text(reply_text, reply_markup=reply_markup)
+            return
+        handled_support = await handle_support_reply_to_message(
+            deps, context.bot, user, message
+        )
+        if handled_support is not None:
+            await message.reply_text(
+                handled_support, reply_markup=InlineKeyboardMarkup([back_row()])
+            )
             return
     if update.effective_chat.type == "private" and deps.user_state.get(uid, {}).get(
         "awaiting_payment_track"
     ):
         reply = await on_pending_payment_track(deps, uid, text, context.bot)
         await message.reply_text(reply, reply_markup=InlineKeyboardMarkup([back_row()]))
+        return
+    if update.effective_chat.type == "private" and deps.user_state.get(uid, {}).get(
+        "awaiting_promo_code"
+    ):
+        reply_text, reply_markup = await on_promo_code_input(deps, uid, text)
+        await message.reply_text(reply_text, reply_markup=reply_markup)
         return
     if deps.user_state.get(uid, {}).get("awaiting_tts"):
         deps.user_state[uid]["tts_text"] = text
@@ -1321,14 +1392,18 @@ async def _on_callback(update, context):
             reply_markup=InlineKeyboardMarkup([back_row()]),
         )
     elif data == "nav:support_send":
-        await _safe_edit(
-            query,
-            "📩 پشتیبانی و بازخورد\n\n"
-            "متن پیامت را بعد از این دستور بفرست:\n/support <متن پیام>\n\n"
-            "برای حذف فوری حساب و داده‌هایت /delete را بزن (فقط چت خصوصی)؛ "
-            "اگر سؤال یا مشکلی داری همین‌جا پیام بده.",
-            reply_markup=InlineKeyboardMarkup([back_row()]),
-        )
+        if getattr(deps, "support", None) is not None:
+            prompt_text, prompt_markup = await support_prompt(deps, uid)
+            await _safe_edit(query, prompt_text, reply_markup=prompt_markup)
+        else:
+            await _safe_edit(
+                query,
+                "📩 پشتیبانی و بازخورد\n\n"
+                "متن پیامت را بعد از این دستور بفرست:\n/support <متن پیام>\n\n"
+                "برای حذف فوری حساب و داده‌هایت /delete را بزن (فقط چت خصوصی)؛ "
+                "اگر سؤال یا مشکلی داری همین‌جا پیام بده.",
+                reply_markup=InlineKeyboardMarkup([back_row()]),
+            )
     elif data == "nav:export_send":
         if chat_id > 0:
             try:
@@ -1844,76 +1919,9 @@ async def _on_callback(update, context):
             reply_markup=await _settings_keyboard(deps, uid),
         )
     elif data.startswith("admin:"):
-        if not is_admin(deps.settings, uid):
-            await _safe_edit(
-                query,
-                "⛔ فقط مالک ربات می‌تواند از پنل مدیریت استفاده کند.",
-                reply_markup=InlineKeyboardMarkup([back_row()]),
-            )
-            return
         action = data.split(":", 1)[1]
-        if action == "panel":
-            await _safe_edit(query, await panel_text(deps), reply_markup=admin_keyboard())
-        elif action == "status":
-            await _safe_edit(query, await h.on_status(deps), reply_markup=admin_sub_keyboard())
-        elif action == "users":
-            await _safe_edit(query, await users_text(deps), reply_markup=admin_sub_keyboard())
-        elif action == "usage":
-            await _safe_edit(query, await usage_text(deps), reply_markup=admin_sub_keyboard())
-        elif action == "audit":
-            await _safe_edit(query, await audit_text(deps), reply_markup=admin_sub_keyboard())
-        elif action == "blocked":
-            blocked_str, blocked_markup = await blocked_text(deps)
-            await _safe_edit(query, blocked_str, reply_markup=blocked_markup)
-        elif action.startswith("unblock:"):
-            try:
-                target = int(action.split(":", 1)[1])
-            except (ValueError, IndexError):
-                target = 0
-            if deps.settings_store is not None and target:
-                await deps.settings_store.unblock(target)
-                try:
-                    audit = AuditLog(actions_db_path(deps.settings))
-                    await audit.setup()
-                    await audit.record(uid, "admin_unblock", str(target), "done")
-                except Exception as exc:
-                    logger.debug("admin unblock audit failed: %s", exc)
-            blocked_str, blocked_markup = await blocked_text(deps)
-            await _safe_edit(query, blocked_str, reply_markup=blocked_markup)
-        elif action == "grant":
-            deps.user_state.setdefault(uid, {})["awaiting_admin_grant"] = True
-            await _safe_edit(
-                query,
-                "⭐ افزودن اعتبار دستی\n\nآیدی عددی کاربر و مقدار را بفرست:\n<آیدی> <مقدار> [دلیل]\nمثلاً: 123456789 10 هدیه",
-                reply_markup=admin_sub_keyboard(),
-            )
-        elif action == "broadcast":
-            deps.user_state.setdefault(uid, {})["awaiting_admin_broadcast"] = True
-            await _safe_edit(
-                query,
-                "📣 پیام همگانی\n\nمتن پیام را بفرست تا برای همهٔ کاربران شناخته‌شده (به‌جز مسدودها) ارسال شود:",
-                reply_markup=admin_sub_keyboard(),
-            )
-        elif action == "block":
-            deps.user_state.setdefault(uid, {})["awaiting_admin_block"] = True
-            await _safe_edit(
-                query,
-                "🚫 مسدود کردن کاربر\n\nآیدی عددی کاربر را بفرست (دلیل اختیاری است):",
-                reply_markup=admin_sub_keyboard(),
-            )
-        elif action == "wipe":
-            deps.user_state.setdefault(uid, {})["awaiting_admin_wipe"] = True
-            await _safe_edit(
-                query,
-                "🗑 پاک‌سازی دادهٔ کاربر\n\nآیدی عددی کاربر را بفرست؛ حافظه، اسناد، یادآورها، صداها، تصاویر، گفتگوها، بازخورد، مصرف و تنظیماتش حذف و موجودی‌اش صفر می‌شود:",
-                reply_markup=admin_sub_keyboard(),
-            )
-        elif action == "feedback":
-            await _safe_edit(query, await feedback_text(deps), reply_markup=admin_sub_keyboard())
-        elif action == "analytics":
-            await _safe_edit(query, await analytics_text(deps), reply_markup=admin_sub_keyboard())
-        else:
-            await _safe_edit(query, await panel_text(deps), reply_markup=admin_keyboard())
+        text, markup = await handle_admin_callback(deps, context.bot, uid, chat_id, action)
+        await _safe_edit(query, text, reply_markup=markup)
     elif data.startswith("buy:"):
         key = data.split(":", 1)[1]
         try:
@@ -1933,26 +1941,45 @@ async def _on_callback(update, context):
             ),
         )
     elif data.startswith("pay:"):
-        # هر تعامل پرداختی، حالت انتظار کد پیگیری را پاک می‌کند
+        # هر تعامل پرداختی، حالت انتظار کد پیگیری/تخفیف را پاک می‌کند
         deps.user_state.get(uid, {}).pop("awaiting_payment_track", None)
+        deps.user_state.get(uid, {}).pop("awaiting_promo_code", None)
         parts = data.split(":", 2)
         action = parts[1] if len(parts) > 1 else ""
         arg = parts[2] if len(parts) > 2 else ""
-        if action in ("admin_ok", "admin_no", "admin_list"):
-            if not is_admin(deps.settings, uid):
+        if action == "admin_list":
+            if not is_staff(deps.settings, uid):
                 await _safe_edit(
                     query,
                     "⛔ فقط مالک ربات می‌تواند سفارش‌های پرداخت را بررسی کند.",
                     reply_markup=InlineKeyboardMarkup([back_row()]),
                 )
-            elif action == "admin_list":
-                text, markup = await on_admin_payments(deps)
+            else:
+                can_manage = is_admin(deps.settings, uid)
+                text, markup = await on_admin_payments(deps, can_manage=can_manage)
                 await _safe_edit(query, text, reply_markup=markup)
+        elif action in ("admin_ok", "admin_no"):
+            if not is_admin(deps.settings, uid):
+                if is_support(deps.settings, uid):
+                    denial = "⛔ این عملیات فقط برای مالک ربات است."
+                else:
+                    denial = "⛔ فقط مالک ربات می‌تواند سفارش‌های پرداخت را بررسی کند."
+                await _safe_edit(
+                    query,
+                    denial,
+                    reply_markup=InlineKeyboardMarkup([back_row()]),
+                )
             else:
                 text, markup = await on_admin_payment_action(
                     deps, arg, uid, action == "admin_ok", context.bot
                 )
                 await _safe_edit(query, text, reply_markup=markup)
+        elif action == "promo":
+            text, markup = await on_pay_promo_prompt(deps, uid, arg)
+            await _safe_edit(query, text, reply_markup=markup)
+        elif action == "promo_clear":
+            text, markup = await on_pay_promo_clear(deps, uid, arg)
+            await _safe_edit(query, text, reply_markup=markup)
         elif action == "off":
             await _safe_edit(
                 query,
@@ -1965,7 +1992,7 @@ async def _on_callback(update, context):
                 ),
             )
         elif action == "pick":
-            text, markup = await on_payment_pick(deps, arg)
+            text, markup = await on_payment_pick(deps, arg, uid=uid)
             await _safe_edit(query, text, reply_markup=markup)
         elif action == "card":
             text, markup = await on_pay_card(deps, uid, chat_id, arg)
@@ -2076,6 +2103,7 @@ def build_application(settings: Settings, deps) -> Application:
     app.add_handler(CommandHandler("buy", _cmd_buy))
     app.add_handler(CommandHandler("balance", _cmd_balance))
     app.add_handler(CommandHandler("payments", _cmd_payments))
+    app.add_handler(CommandHandler("redeem", _cmd_redeem))
     app.add_handler(CommandHandler("invite", _cmd_invite))
     app.add_handler(CommandHandler("weekly", _cmd_weekly))
     app.add_handler(CommandHandler("groupreport", _cmd_groupreport))

@@ -18,6 +18,9 @@ DEFAULT_DB_NAMES = (
     "usage.db",
     "feedback.db",
     "image_assets.db",
+    "payments.db",
+    "support.db",
+    "growth.db",
 )
 
 

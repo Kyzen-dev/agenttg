@@ -41,6 +41,9 @@ async def test_balance_and_buy_text(settings, tmp_path):
     assert "هدیهٔ شروع" in text
     buy_text, markup = await on_buy(deps, 111)
     assert "Stars" in buy_text
+    assert "بستهٔ شروع" in buy_text
+    assert "کد تخفیف" in buy_text and "کد هدیه" in buy_text
+    assert "تومان" in buy_text
     assert len(markup.inline_keyboard) == len(PACKAGES) + 1  # بسته‌ها + دکمهٔ بازگشت
 
 

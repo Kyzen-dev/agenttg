@@ -3,6 +3,7 @@ bot:
   token: ${BOT_TOKEN}
   public: false                      # true = پاسخ به همه؛ false = فقط لیست سفید
   admin_ids: [111111111]          # آیدی عددی تلگرام مالک(ها)
+  support_ids: []                 # آیدی عددی کارشناسان پشتیبانی (دسترسی به تیکت‌ها و پنل محدود)
   allowed_user_ids: [111111111]   # لیست سفید کاربران مجاز (وقتی public=false)
   polling: true
   stream_draft: true                 # پیش‌نمایش زندهٔ پاسخ با sendMessageDraft در چت خصوصی

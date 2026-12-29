@@ -178,3 +178,72 @@ class CreditStore:
             ) as cur:
                 rows = await cur.fetchall()
         return [{"user_id": r[0], "credits": int(r[1])} for r in rows]
+
+    async def balance_user_ids(self) -> set[int]:
+        """همهٔ کاربرانی که ردیف حساب اعتبار دارند (بدون سقف)."""
+        async with aiosqlite.connect(self._db) as db:
+            async with db.execute("SELECT user_id FROM balances") as cur:
+                rows = await cur.fetchall()
+        return {int(r[0]) for r in rows}
+
+    async def ledger_user_ids(self, prefix: str = "") -> set[int]:
+        """کاربرانی که ردیفی با پیشوند مشخص در ledger دارند (مثلاً stars:)."""
+        async with aiosqlite.connect(self._db) as db:
+            if prefix:
+                async with db.execute(
+                    "SELECT DISTINCT user_id FROM ledger WHERE substr(reason, 1, ?) = ?",
+                    (len(prefix), prefix),
+                ) as cur:
+                    rows = await cur.fetchall()
+            else:
+                async with db.execute("SELECT DISTINCT user_id FROM ledger") as cur:
+                    rows = await cur.fetchall()
+        return {int(r[0]) for r in rows}
+
+    async def ledger_counts_by_user(self, prefix: str = "") -> dict[int, int]:
+        """تعداد ردیف‌های هر کاربر با پیشوند مشخص (برای خریداران مکرر)."""
+        async with aiosqlite.connect(self._db) as db:
+            if prefix:
+                async with db.execute(
+                    "SELECT user_id, COUNT(*) FROM ledger WHERE substr(reason, 1, ?) = ? "
+                    "GROUP BY user_id",
+                    (len(prefix), prefix),
+                ) as cur:
+                    rows = await cur.fetchall()
+            else:
+                async with db.execute(
+                    "SELECT user_id, COUNT(*) FROM ledger GROUP BY user_id"
+                ) as cur:
+                    rows = await cur.fetchall()
+        return {int(r[0]): int(r[1] or 0) for r in rows}
+
+    async def users_with_debits(self) -> set[int]:
+        """کاربرانی که حداقل یک مصرف/کسر اعتبار (delta منفی) داشته‌اند."""
+        async with aiosqlite.connect(self._db) as db:
+            async with db.execute("SELECT DISTINCT user_id FROM ledger WHERE delta < 0") as cur:
+                rows = await cur.fetchall()
+        return {int(r[0]) for r in rows}
+
+    async def stars_purchase_count(self, days: int = 30, now: float | None = None) -> int:
+        now = time.time() if now is None else now
+        cutoff = now - max(0, int(days)) * 86400
+        async with aiosqlite.connect(self._db) as db:
+            async with db.execute(
+                "SELECT COUNT(*) FROM ledger WHERE substr(reason, 1, 6) = 'stars:' "
+                "AND delta > 0 AND ts >= ?",
+                (cutoff,),
+            ) as cur:
+                row = await cur.fetchone()
+        return int(row[0] or 0) if row else 0
+
+    async def stars_purchase_credits(self, days: int = 30, now: float | None = None) -> int:
+        now = time.time() if now is None else now
+        cutoff = now - max(0, int(days)) * 86400
+        async with aiosqlite.connect(self._db) as db:
+            async with db.execute(
+                "SELECT COALESCE(SUM(delta), 0) FROM ledger WHERE substr(reason, 1, 6) = 'stars:' "
+                "AND delta > 0 AND ts >= ?",
+                (cutoff,),
+            ) as cur:
+                row = await cur.fetchone()
+        return int(row[0] or 0) if row else 0

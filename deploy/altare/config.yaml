@@ -4,6 +4,7 @@ bot:
   token: ${BOT_TOKEN}
   public: true
   admin_ids: [766810509]
+  support_ids: []
   allowed_user_ids: []
   polling: true
   stream_draft: true
