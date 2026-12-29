@@ -12,6 +12,8 @@ from agenttg.economy import PACKAGES
 
 logger = logging.getLogger(__name__)
 CODE_RE = re.compile(r"^[A-Z0-9_-]{3,24}$")
+# رزرو هدیه باید عمر محدود داشته باشد تا خطای پاک‌سازی فاز ۲ برای همیشه سقف کد را قفل نکند.
+GIFT_RESERVATION_TTL_SECONDS = 15 * 60
 _FA_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 
 _SCHEMA = """
@@ -118,7 +120,11 @@ class GrowthStore:
         return db
 
     async def _sweep_expired_reserved(self, db: aiosqlite.Connection, now: float) -> int:
-        """Move expired reservations to a late-confirm ledger before deleting them."""
+        """Move expired order-linked reservations to a late-confirm ledger before deleting.
+
+        Gift reservations have no order id; they are deleted and recovered idempotently
+        through the credit ledger (``gift:<code>:<user>``) on the next attempt.
+        """
         await db.execute(
             "INSERT OR REPLACE INTO expired_redemptions "
             "(order_id, code, user_id, kind, expired_at) "
@@ -405,7 +411,8 @@ class GrowthStore:
                         await db.rollback()
                         return True
                     await db.execute(
-                        "UPDATE promo_codes SET used_count = used_count + 1 WHERE code=?",
+                        "UPDATE promo_codes SET used_count = used_count + 1 "
+                        "WHERE code=? AND (max_uses=0 OR used_count < max_uses)",
                         (clean,),
                     )
                     await db.execute(
@@ -418,7 +425,9 @@ class GrowthStore:
                     (now, int(reserved["id"])),
                 )
                 await db.execute(
-                    "UPDATE promo_codes SET used_count = used_count + 1 WHERE code=?", (clean,)
+                    "UPDATE promo_codes SET used_count = used_count + 1 "
+                    "WHERE code=? AND (max_uses=0 OR used_count < max_uses)",
+                    (clean,),
                 )
                 await db.commit()
                 return True
@@ -473,11 +482,20 @@ class GrowthStore:
         uid = int(user_id)
         redemption_id: int | None = None
         value = 0
+        grant_reason = f"gift:{clean}:{uid}"
+        already_granted = False
+        has_grant = getattr(credits_store, "has_grant", None)
+        if callable(has_grant):
+            try:
+                already_granted = bool(await has_grant(uid, grant_reason))
+            except Exception as exc:
+                logger.debug("gift grant lookup failed for %s/%s: %s", clean, uid, exc)
         # فاز ۱: اعتبارسنجی و رزرو (یا بازیابی رزرو نیمه‌کارهٔ تلاش قبلی)
         db = await self._connect()
         try:
             await db.execute("BEGIN IMMEDIATE")
             try:
+                await self._sweep_expired_reserved(db, now)
                 async with db.execute(
                     "SELECT * FROM promo_codes WHERE code=?", (clean,)
                 ) as cur:
@@ -495,7 +513,7 @@ class GrowthStore:
                     await db.rollback()
                     return False, "این کد منقضی شده است."
                 async with db.execute(
-                    "SELECT id, status, credits FROM code_redemptions "
+                    "SELECT id, status, credits, expires_at FROM code_redemptions "
                     "WHERE code=? AND user_id=? AND kind='gift' "
                     "AND status IN ('reserved', 'used') LIMIT 1",
                     (clean, uid),
@@ -507,9 +525,14 @@ class GrowthStore:
                         return False, "شما قبلاً از این کد هدیه استفاده کرده‌اید."
                     redemption_id = int(existing["id"])
                     value = int(existing["credits"] or row["value"])
-                    await db.rollback()
+                    if existing["expires_at"] is None:
+                        await db.execute(
+                            "UPDATE code_redemptions SET expires_at=? WHERE id=?",
+                            (now + GIFT_RESERVATION_TTL_SECONDS, redemption_id),
+                        )
+                    await db.commit()
                 else:
-                    if int(row["max_uses"] or 0) > 0:
+                    if int(row["max_uses"] or 0) > 0 and not already_granted:
                         async with db.execute(
                             "SELECT COUNT(*) FROM code_redemptions WHERE code=? "
                             "AND status='reserved'",
@@ -525,8 +548,8 @@ class GrowthStore:
                     try:
                         cur = await db.execute(
                             "INSERT INTO code_redemptions (code, user_id, kind, status, credits, "
-                            "created_at) VALUES (?,?,'gift','reserved',?,?)",
-                            (clean, uid, value, now),
+                            "expires_at, created_at) VALUES (?,?,'gift','reserved',?,?,?)",
+                            (clean, uid, value, now + GIFT_RESERVATION_TTL_SECONDS, now),
                         )
                     except aiosqlite.IntegrityError:
                         await db.rollback()
@@ -544,7 +567,7 @@ class GrowthStore:
             if credits_store is None:
                 raise RuntimeError("credit store unavailable")
             balance, _credited = await credits_store.add_payment_once(
-                uid, value, f"gift:{clean}:{uid}"
+                uid, value, grant_reason
             )
         except Exception:
             # رزرو را آزاد کن؛ تلاش بعدی بدون افزایش دوبارهٔ اعتبار کامل می‌شود
@@ -561,7 +584,7 @@ class GrowthStore:
                 await db.close()
             return False, "افزودن اعتبار ناموفق بود؛ کمی بعد دوباره تلاش کن."
 
-        # فاز ۳: نهایی‌سازی used و شمارنده (فقط یک‌بار)
+        # فاز ۳: نهایی‌سازی used و شمارنده (فقط یک‌بار و هرگز فراتر از سقف)
         db = await self._connect()
         try:
             await db.execute("BEGIN IMMEDIATE")
@@ -573,7 +596,8 @@ class GrowthStore:
                 )
                 if cur.rowcount == 1:
                     await db.execute(
-                        "UPDATE promo_codes SET used_count = used_count + 1 WHERE code=?",
+                        "UPDATE promo_codes SET used_count = used_count + 1 "
+                        "WHERE code=? AND (max_uses=0 OR used_count < max_uses)",
                         (clean,),
                     )
                 await db.commit()

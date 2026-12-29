@@ -1124,3 +1124,197 @@ async def test_post_init_tolerates_command_setup_failure(settings, tmp_path):
     await initialize_runtime(app)
     assert app.bot_data.get("_runtime_ready") is True
     assert "approvals" in app.bot_data and "journal" in app.bot_data
+
+
+# ---------------------------------------------------------------- third-pass edge cases
+
+
+async def test_set_status_never_changes_canceled_order(tmp_path):
+    store = PaymentStore(tmp_path / "payments.db")
+    await store.setup()
+    order = await store.create_order(
+        user_id=1, chat_id=1, package="starter", credits=5, method="online", amount_toman=49_000
+    )
+    assert await store.cancel_order(order["order_id"], user_id=1) is True
+    assert await store.set_status(order["order_id"], "failed") is False
+    assert await store.set_status(order["order_id"], "pending") is False
+    assert (await store.get(order["order_id"]))["status"] == "canceled"
+
+
+async def test_online_callback_unknown_authority_does_not_fallback_to_order_id(
+    settings, tmp_path, monkeypatch
+):
+    deps = await _deps(settings, tmp_path)
+    _enable_online(settings, "zarinpal")
+    order = await deps.payments.create_order(
+        user_id=111,
+        chat_id=111,
+        package="starter",
+        credits=5,
+        method="online",
+        amount_toman=49_000,
+        provider="zarinpal",
+    )
+    await deps.payments.update_order(order["order_id"], authority="AUTH-REAL")
+    calls: list[dict] = []
+
+    async def fake_verify(self, *, order_id, amount_toman, authority):
+        calls.append({"order_id": order_id, "authority": authority})
+        return True, "REF", "ok"
+
+    monkeypatch.setattr(OnlineGateway, "verify", fake_verify)
+    unknown = await handle_online_callback(
+        deps,
+        {"Authority": "AUTH-UNKNOWN", "order_id": order["order_id"], "Status": "OK"},
+    )
+    assert unknown["ok"] is False and calls == []
+    mismatch = await handle_online_callback(
+        deps,
+        {"Authority": "AUTH-REAL", "order_id": "ord-other", "Status": "OK"},
+    )
+    assert mismatch["ok"] is False and calls == []
+    assert (await deps.payments.get(order["order_id"]))["status"] == "pending"
+
+
+async def test_find_crypto_order_uses_crypto_match_window(tmp_path, monkeypatch):
+    import agenttg.payments as payments_module
+
+    store = PaymentStore(tmp_path / "payments.db")
+    await store.setup()
+    order = await store.create_order(
+        user_id=1,
+        chat_id=1,
+        package="starter",
+        credits=5,
+        method="crypto",
+        amount_usdt=1.0,
+        ttl_minutes=60,
+    )
+    created = float(order["created_at"])
+    units = int(order["usdt_units"])
+    assert await store.find_crypto_order(units, now=created + 30) is not None
+    monkeypatch.setattr(payments_module, "CRYPTO_AMOUNT_TTL_SECONDS", 60)
+    assert await store.find_crypto_order(units, now=created + 120) is None
+
+
+async def test_gift_reservation_expiry_frees_cap_and_recovers_granted(tmp_path):
+    store = GrowthStore(tmp_path / "growth.db")
+    await store.setup()
+    credits = CreditStore(tmp_path / "credits.db")
+    await credits.setup()
+    now = time.time()
+    await store.create_code("GIFTEXP", kind="gift", value=4, max_uses=1)
+    async with aiosqlite.connect(tmp_path / "growth.db") as db:
+        await db.execute(
+            "INSERT INTO code_redemptions (code, user_id, kind, status, credits, expires_at, "
+            "created_at) VALUES ('GIFTEXP', 1, 'gift', 'reserved', 4, ?, ?)",
+            (now - 1, now - 100),
+        )
+        await db.commit()
+    ok, _ = await store.redeem_gift("GIFTEXP", 2, credits, now=now)
+    assert ok is True
+    assert (await store.get_code("GIFTEXP"))["used_count"] == 1
+
+    # کاربری که اعتبارش قبلاً واریز شده ولی رزروش منقضی شده، باید بتواند نهایی کند
+    # بدون اینکه سقف استفاده رد شود.
+    await store.create_code("GIFTREC", kind="gift", value=6, max_uses=1)
+    async with aiosqlite.connect(tmp_path / "growth.db") as db:
+        await db.execute(
+            "INSERT INTO code_redemptions (code, user_id, kind, status, credits, expires_at, "
+            "created_at) VALUES ('GIFTREC', 1, 'gift', 'reserved', 6, ?, ?)",
+            (now - 1, now - 100),
+        )
+        await db.commit()
+    balance, credited = await credits.add_payment_once(1, 6, "gift:GIFTREC:1")
+    assert credited is True and balance == 6
+    ok, _ = await store.redeem_gift("GIFTREC", 3, credits, now=now)
+    assert ok is True
+    assert (await store.get_code("GIFTREC"))["used_count"] == 1
+    ok, _ = await store.redeem_gift("GIFTREC", 1, credits, now=now)
+    assert ok is True
+    assert (await store.get_code("GIFTREC"))["used_count"] == 1
+    assert await credits.balance(1) == 6
+
+
+async def test_late_discount_confirmation_respects_max_uses(tmp_path):
+    store = GrowthStore(tmp_path / "growth.db")
+    await store.setup()
+    await store.create_code(
+        "CAP10", kind="discount", value=10, discount_type="percent", max_uses=1
+    )
+    exp = time.time() + 60
+    assert (await store.reserve_discount("CAP10", 1, "ord-a", exp))[0] is True
+    await store.release_expired_reservations(now=exp + 1)
+    assert (
+        await store.reserve_discount("CAP10", 2, "ord-b", exp + 100, now=exp + 2)
+    )[0] is True
+    assert await store.confirm_redemption("CAP10", 2, "ord-b") is True
+    assert (await store.get_code("CAP10"))["used_count"] == 1
+    assert await store.confirm_redemption("CAP10", 1, "ord-a") is True
+    assert (await store.get_code("CAP10"))["used_count"] == 1
+    assert (await store.check_discount("CAP10", 1, now=exp + 3))[0] is False
+
+
+async def test_maintenance_runs_immediately_and_isolates_prune_failures(monkeypatch):
+    import agenttg.main as main_module
+
+    calls: list[str] = []
+
+    class Usage:
+        async def prune(self):
+            calls.append("usage")
+            raise RuntimeError("usage locked")
+
+    class Reminders:
+        async def prune(self):
+            calls.append("reminders")
+
+    class Payments:
+        async def prune_seen_messages(self):
+            calls.append("payments")
+
+    deps = SimpleNamespace(usage_store=Usage(), reminders=Reminders(), payments=Payments())
+    await main_module._run_maintenance_once(deps)
+    assert calls == ["usage", "reminders", "payments"]
+
+    loop_calls: list[str] = []
+
+    async def fake_once(d):
+        loop_calls.append("once")
+
+    async def fake_sleep(delay):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(main_module, "_run_maintenance_once", fake_once)
+    monkeypatch.setattr(main_module.asyncio, "sleep", fake_sleep)
+    with pytest.raises(asyncio.CancelledError):
+        await main_module._maintenance_loop(SimpleNamespace())
+    assert loop_calls == ["once"]
+
+
+async def test_admin_send_segmented_paces_large_broadcast(settings, tmp_path, monkeypatch):
+    deps = make_deps(settings)
+    deps.settings_store = UserSettingsStore(tmp_path / "s.db")
+    await deps.settings_store.setup()
+    for uid in (222, 333, 444):
+        await deps.settings_store.touch_user(uid)
+
+    class Bot:
+        def __init__(self):
+            self.sent: list[int] = []
+
+        async def send_message(self, uid, text, **kwargs):
+            self.sent.append(uid)
+
+    sleeps: list[float] = []
+
+    async def fake_sleep(delay):
+        sleeps.append(delay)
+
+    import agenttg.telegram.admin_handlers as admin_module
+
+    monkeypatch.setattr(admin_module.asyncio, "sleep", fake_sleep)
+    bot = Bot()
+    recipients, sent, failed = await _send_segmented(deps, bot, 111, "all", "سلام")
+    assert len(recipients) == 3 and sent == 3 and failed == 0
+    assert sleeps == [admin_module.BROADCAST_SEND_DELAY_SECONDS] * 2

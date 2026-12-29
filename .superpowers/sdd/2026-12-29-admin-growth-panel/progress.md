@@ -28,3 +28,9 @@ Branch: `feature/agenttg-v1`
 - تست‌های regression: `tests/test_hardening_audit.py` (۳۴ تست)، `tests/test_webapp_admin.py`، `tests/test_streaming.py`.
 - Verification: `ruff-x check .` → All checks passed؛ targeted → 62 passed؛ full `pytest tests/ -q` → 577 passed.
 - موارد نیازمند اعتبارنامهٔ واقعی: IMAP بانک، درگاه زرین‌پال/زیبال، TronGrid، Stars، بکاپ/بازیابی تولید، watchdog سرور Altare.
+
+## پاس سوم ممیزی پایداری (۲۰۲۶-۱۲-۲۹)
+
+- رفع شکاف‌های باقی‌مانده: قفل `canceled` در `set_status`، رد callback با `Authority` نامعتبر/ناهمخوان، TTL مستقل رمزارز، انقضای رزرو هدیه + بازیابی `has_grant`، سقف `max_uses` در تأیید دیرهنگام، ترتیب ثبت/ارسال پاسخ پشتیبانی + rollback کامل، پاک‌سازی streamer/`busy` و rollback مدل، maintenance فوری/مستقل، pacing پیام همگانی.
+- تست‌های regression جدید در `tests/test_hardening_audit.py`، `tests/test_support_flow.py`، `tests/test_telegram_handlers.py`.
+- Verification: `ruff-x check .` → All checks passed؛ full `pytest tests/ -q` → 588 passed.

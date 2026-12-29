@@ -82,6 +82,15 @@ async def test_on_text_error_returns_persian_retry(settings):
     assert isinstance(markup, InlineKeyboardMarkup)
 
 
+async def test_on_text_error_cancels_streamer_and_clears_busy(settings):
+    bot = FakeBot()
+    deps = make_deps(settings, graph=FakeGraph(error=RuntimeError("all providers down")))
+    await h.on_text(deps, 1, 111, "سلام", bot)
+    assert any("⛔" in t for t, _ in bot.edits)
+    assert any("⚠️" in t for _, t, _ in bot.sent)
+    assert "busy" not in deps.user_state[1]
+
+
 async def test_on_new_starts_fresh_thread(settings):
     deps = make_deps(settings)
     before = h.current_thread(deps, 1)
@@ -127,6 +136,21 @@ async def test_model_set_invalid_spec_returns_persian_error(settings):
     deps = make_deps(settings)
     result = await h.on_model_set(deps, "not-a-model", 111)
     assert "نامعتبر" in result
+
+
+async def test_model_set_restores_previous_on_unexpected_failure(settings, monkeypatch):
+    deps = make_deps(settings)
+    old_main = deps.settings.models.main
+    old_graph = deps.graph
+
+    async def boom(*args, **kwargs):
+        raise RuntimeError("provider init failed")
+
+    monkeypatch.setattr(h, "build_graph", boom)
+    result = await h.on_model_set(deps, "openai:gpt-4o-mini", 111)
+    assert "ناموفق" in result
+    assert deps.settings.models.main == old_main
+    assert deps.graph is old_graph
 
 
 def test_keyboards():

@@ -429,10 +429,34 @@ async def handle_ticket_reply_input(
     if len(body) > 3500:
         body = body[:3500]
     deliver_text = f"📩 پاسخ پشتیبانی — تیکت #T{ticket_id}\n\n{body}"
+    # اول در دیتابیس ثبت کن؛ اگر ارسال تلگرام شکست خورد همان رکورد را rollback می‌کنیم
+    # تا کاربر پیام دریافت‌شده‌ای بدون ثبت در تیکت نداشته باشد.
+    try:
+        stored_id = await deps.support.add_staff_message(ticket_id, int(staff_id), body)
+    except Exception as exc:
+        logger.warning("support reply store failed for ticket %s: %s", ticket_id, exc)
+        view_text, view_markup = await ticket_view(deps, ticket_id)
+        return (
+            "⚠️ ذخیرهٔ پاسخ ناموفق بود؛ پیامی ارسال نشد و وضعیت تیکت تغییر نکرد.\n\n"
+            + view_text,
+            view_markup,
+        )
+    if stored_id is None:
+        state.pop("awaiting_ticket_reply", None)
+        return "⚠️ تیکت پیدا نشد.", _staff_back_markup()
     try:
         sent = await bot.send_message(int(ticket["user_id"]), deliver_text)
     except Exception as exc:
         logger.warning("support reply to user %s failed: %s", ticket["user_id"], exc)
+        try:
+            await deps.support.delete_message(
+                stored_id,
+                restore_status=ticket.get("status"),
+                restore_updated_at=ticket.get("updated_at"),
+                restore_closed_at=ticket.get("closed_at"),
+            )
+        except Exception:
+            logger.exception("support reply rollback failed for ticket %s", ticket_id)
         view_text, view_markup = await ticket_view(deps, ticket_id)
         return (
             "⚠️ ارسال پاسخ به کاربر ناموفق بود؛ پیام ذخیره نشد و وضعیت تیکت تغییر نکرد.\n\n"
@@ -440,9 +464,11 @@ async def handle_ticket_reply_input(
             view_markup,
         )
     message_id = getattr(sent, "message_id", None)
-    await deps.support.add_staff_message(
-        ticket_id, int(staff_id), body, telegram_message_id=message_id
-    )
+    if message_id is not None:
+        try:
+            await deps.support.set_telegram_message_id(stored_id, int(message_id))
+        except Exception as exc:
+            logger.warning("support reply telegram id update failed for ticket %s: %s", ticket_id, exc)
     state.pop("awaiting_ticket_reply", None)
     await _audit(deps, staff_id, "ticket_reply", ticket_id, params=f"message_id={message_id}")
     view_text, view_markup = await ticket_view(deps, ticket_id)

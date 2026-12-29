@@ -29,7 +29,13 @@ logger = logging.getLogger(__name__)
 
 TRC20_USDT_CONTRACT = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
 TRONGRID_TRC20_URL = "https://api.trongrid.io/v1/accounts/{address}/transactions/trc20"
+# پنجرهٔ تطبیق پرداخت دیرهنگام برای مبلغ یکتا (سفارش ممکن است منقضی شده باشد ولی واریز دیر رسیده).
 CARD_AMOUNT_TTL_SECONDS = 24 * 3600
+CRYPTO_AMOUNT_TTL_SECONDS = 24 * 3600
+
+
+def _match_window_seconds(method: str) -> int:
+    return CRYPTO_AMOUNT_TTL_SECONDS if method == "crypto" else CARD_AMOUNT_TTL_SECONDS
 
 _FA_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
 _ASCII_TO_FA = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
@@ -215,7 +221,7 @@ class PaymentStore:
             async with conn.execute(
                 f"SELECT {column} FROM orders WHERE method=? AND status != 'canceled' "
                 "AND created_at >= ? AND " + column + " IS NOT NULL",
-                (method, now - CARD_AMOUNT_TTL_SECONDS),
+                (method, now - _match_window_seconds(method)),
             ) as cur:
                 rows = await cur.fetchall()
         finally:
@@ -325,7 +331,8 @@ class PaymentStore:
         db = await self._connect()
         try:
             cur = await db.execute(
-                f"UPDATE orders SET {assignments} WHERE order_id=? AND status NOT IN ('paid')",
+                f"UPDATE orders SET {assignments} WHERE order_id=? "
+                "AND status NOT IN ('paid', 'canceled')",
                 values,
             )
             await db.commit()
@@ -381,7 +388,7 @@ class PaymentStore:
                 "SELECT * FROM orders WHERE method=? AND status IN "
                 "('pending', 'awaiting_review', 'expired') AND created_at >= ? "
                 "ORDER BY created_at ASC",
-                (method, now - CARD_AMOUNT_TTL_SECONDS),
+                (method, now - _match_window_seconds(method)),
             ) as cur:
                 rows = await cur.fetchall()
         finally:
@@ -564,7 +571,7 @@ class PaymentStore:
                 "AND status IN ('pending', 'awaiting_review', 'expired') AND created_at >= ? "
                 "ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'awaiting_review' THEN 1 ELSE 2 END, "
                 "created_at DESC LIMIT 1",
-                (int(amount_toman), now - CARD_AMOUNT_TTL_SECONDS),
+                (int(amount_toman), now - _match_window_seconds("card")),
             ) as cur:
                 row = await cur.fetchone()
         finally:
@@ -579,7 +586,7 @@ class PaymentStore:
                 "SELECT * FROM orders WHERE method='crypto' AND usdt_units=? "
                 "AND status IN ('pending', 'awaiting_review', 'expired') AND created_at >= ? "
                 "ORDER BY created_at DESC LIMIT 1",
-                (int(usdt_units), now - CARD_AMOUNT_TTL_SECONDS),
+                (int(usdt_units), now - _match_window_seconds("crypto")),
             ) as cur:
                 row = await cur.fetchone()
         finally:
@@ -1165,8 +1172,14 @@ async def handle_online_callback(deps, params: dict) -> dict:
     order_id = _param(params, "order_id", "orderId", "order")
     order = None
     if authority:
+        # اگر Authority ارائه شده، فقط با همان سفارش را پیدا کن؛ هرگز با order_id
+        # به سفارش دیگری که به این Authority وصل نیست سقوط نکن.
         order = await store.get_by_authority(authority)
-    if order is None and order_id:
+        if order is None:
+            return {"ok": False, "message": "سفارش پرداخت پیدا نشد."}
+        if order_id and order_id != order["order_id"]:
+            return {"ok": False, "message": "سفارش پرداخت پیدا نشد."}
+    elif order_id:
         order = await store.get(order_id)
     if order is None:
         return {"ok": False, "message": "سفارش پرداخت پیدا نشد."}

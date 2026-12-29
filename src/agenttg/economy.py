@@ -127,6 +127,15 @@ class CreditStore:
                 raise
         return await self.balance(user_id)
 
+    async def has_grant(self, user_id: int, reason: str) -> bool:
+        """آیا این grant یکتا قبلاً برای کاربر ثبت شده است؟ (برای بازیابی idempotent)."""
+        async with self._conn() as db:
+            async with db.execute(
+                "SELECT 1 FROM ledger WHERE user_id=? AND reason=? LIMIT 1",
+                (int(user_id), str(reason)),
+            ) as cur:
+                return await cur.fetchone() is not None
+
     async def add_payment_once(self, user_id: int, amount: int, reason: str) -> tuple[int, bool]:
         """ثبت پرداخت فقط یک‌بار برای هر (کاربر، reason یکتا) — مثلاً charge_id تلگرام.
 

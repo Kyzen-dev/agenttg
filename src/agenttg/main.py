@@ -131,23 +131,39 @@ async def _heartbeat() -> None:
         await asyncio.sleep(15)
 
 
-async def _maintenance_loop(deps: Deps) -> None:
-    """Periodic data pruning so the SQLite databases stay bounded for long uptimes."""
-    while True:
-        await asyncio.sleep(6 * 3600)
+async def _run_maintenance_once(deps: Deps) -> None:
+    """Run each prune independently so one failure never skips the others."""
+    usage_store = getattr(deps, "usage_store", None)
+    if usage_store is not None:
         try:
-            usage_store = getattr(deps, "usage_store", None)
-            if usage_store is not None:
-                await usage_store.prune()
-            if getattr(deps, "reminders", None) is not None:
-                await deps.reminders.prune()
-            payments = getattr(deps, "payments", None)
-            if payments is not None and hasattr(payments, "prune_seen_messages"):
-                await payments.prune_seen_messages()
+            await usage_store.prune()
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            logger.warning("maintenance prune failed: %s", exc)
+            logger.warning("usage prune failed: %s", exc)
+    reminders = getattr(deps, "reminders", None)
+    if reminders is not None:
+        try:
+            await reminders.prune()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("reminders prune failed: %s", exc)
+    payments = getattr(deps, "payments", None)
+    if payments is not None and hasattr(payments, "prune_seen_messages"):
+        try:
+            await payments.prune_seen_messages()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("seen_messages prune failed: %s", exc)
+
+
+async def _maintenance_loop(deps: Deps) -> None:
+    """Periodic data pruning so the SQLite databases stay bounded for long uptimes."""
+    while True:
+        await _run_maintenance_once(deps)
+        await asyncio.sleep(6 * 3600)
 
 
 def _ensure_proxy_env() -> None:

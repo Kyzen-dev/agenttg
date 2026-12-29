@@ -167,6 +167,50 @@ class SupportStore:
         finally:
             await db.close()
 
+    async def set_telegram_message_id(self, message_id: int, telegram_message_id: int) -> bool:
+        db = await self._connect()
+        try:
+            cur = await db.execute(
+                "UPDATE ticket_messages SET telegram_message_id=? WHERE id=?",
+                (int(telegram_message_id), int(message_id)),
+            )
+            await db.commit()
+            return cur.rowcount == 1
+        finally:
+            await db.close()
+
+    async def delete_message(
+        self,
+        message_id: int,
+        *,
+        restore_status: str | None = None,
+        restore_updated_at: float | None = None,
+        restore_closed_at: float | None = None,
+    ) -> bool:
+        """حذف پیام ذخیره‌شده (برای rollback وقتی ارسال تلگرام شکست خورد)."""
+        db = await self._connect()
+        try:
+            async with db.execute(
+                "SELECT ticket_id FROM ticket_messages WHERE id=?", (int(message_id),)
+            ) as cur:
+                row = await cur.fetchone()
+            if row is None:
+                return False
+            ticket_id = int(row["ticket_id"])
+            cur = await db.execute(
+                "DELETE FROM ticket_messages WHERE id=?", (int(message_id),)
+            )
+            if restore_status in VALID_STATUSES:
+                await db.execute(
+                    "UPDATE tickets SET status=?, updated_at=COALESCE(?, updated_at), "
+                    "closed_at=? WHERE id=?",
+                    (restore_status, restore_updated_at, restore_closed_at, ticket_id),
+                )
+            await db.commit()
+            return cur.rowcount == 1
+        finally:
+            await db.close()
+
     async def list_messages(self, ticket_id: int, limit: int = 20) -> list[dict]:
         limit = max(1, int(limit))
         db = await self._connect()

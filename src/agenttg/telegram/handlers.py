@@ -189,11 +189,12 @@ async def on_text(
             logger.warning("settings load failed for %s: %s", user_id, exc)
             stored = {}
         if stored:
-            state = deps.user_state.setdefault(user_id, {})
+            user_state = deps.user_state.setdefault(user_id, {})
             for key, value in stored.items():
-                state.setdefault(key, value)
+                user_state.setdefault(key, value)
     lock = deps.lock_for(chat_id)
-    if lock.locked():
+    state = deps.user_state.setdefault(chat_id, {})
+    if state.get("busy") or lock.locked():
         await bot.send_message(
             chat_id,
             "⏳ پاسخ پیام قبلی در حال آماده شدن است. لطفاً چند لحظه صبر کن.",
@@ -209,103 +210,112 @@ async def on_text(
                 reply_markup=back_markup_for(chat_id),
             )
             return None
-    async with lock:
-        state = deps.user_state.setdefault(chat_id, {})
-        state["stop"] = False
-        state["last_user_text"] = text
-        state["feedback_done"] = False
-        streamer = ResponseStreamer(
-            bot, chat_id,
-            use_draft=bool(
-                stream_text
-                and getattr(deps.settings.bot, "stream_draft", False)
-                and chat_id > 0
-            ),
-        )
-        if stream_text:
-            await streamer.start(reply_markup=stop_keyboard())
-        config = {"configurable": {"thread_id": current_thread(deps, chat_id)}}
-        if deps.usage_store is not None:
-            config["callbacks"] = [
-                UsageCallback(
-                    deps.usage_store, user_id,
-                    getattr(deps.settings.models, "pricing", None) or None,
-                )
-            ]
-        context = {
-            "user_id": user_id, "chat_id": chat_id, "reminder_store": deps.reminders,
-            "doc_store": deps.docs, "bot": bot, "credits": deps.credits,
-            "language": stored.get("language") or "fa",
-            "persona_name": stored.get("persona_name") or deps.settings.persona.name,
-            "persona_tone": stored.get("persona_tone") or deps.settings.persona.tone,
-        }
-        payload = (
-            {"messages": [HumanMessage(content=content)]}
-            if content is not None
-            else {"messages": [("user", text)]}
-        )
-        if content is not None and deps.vision_graph is not None:
-            active_graph = deps.vision_graph
-        elif force_spec:
-            active_graph = await _graph_for_spec(deps, force_spec)
-        else:
-            saved_spec = stored.get("model_spec")
-            valid_specs = {spec for spec, _ in user_model_options(deps.settings)}
-            if saved_spec and saved_spec in valid_specs and saved_spec != deps.settings.models.main:
-                active_graph = await _graph_for_spec(deps, saved_spec)
-            else:
-                active_graph = deps.graph
-        final_text = ""
-        in_tool_phase = False
-        try:
-            async for token, meta in active_graph.astream(
-                payload, config=config, context=context, stream_mode="messages"
-            ):
-                if state.get("stop"):
-                    nav_markup = chat_nav_keyboard() if chat_id > 0 else None
-                    await streamer.cancel(reply_markup=nav_markup)
-                    return None
-                node = meta.get("langgraph_node")
-                if node == "tools":
-                    in_tool_phase = True
-                    if stream_text:
-                        await streamer.update("🔍 در حال جستجو و بررسی منابع…", force=True)
-                    continue
-                if node != "model":
-                    continue  # خروجی middlewareها (مثل خلاصه‌سازی) به کاربر نمی‌رسد
-                if in_tool_phase:
-                    final_text = ""  # فقط نوبت پاسخ نهایی مدل؛ متن قبل از tool-call حذف می‌شود
-                    in_tool_phase = False
-                content = getattr(token, "content", "")
-                if isinstance(content, list):
-                    content = "".join(b.get("text", "") for b in content if isinstance(b, dict))
-                if content:
-                    final_text += content
-                    if stream_text:
-                        await streamer.update(final_text)
-            if not final_text:
-                graph_state = await active_graph.aget_state(config)
-                last_message = graph_state.values["messages"][-1]
-                content = getattr(last_message, "content", "")
-                if isinstance(content, list):
-                    content = "".join(b.get("text", "") for b in content if isinstance(b, dict))
-                final_text = content or ""
-            if stream_text:
-                nav_markup = chat_nav_keyboard() if chat_id > 0 else None
-                await streamer.finish(final_text, reply_markup=nav_markup)
-            state.pop("last_failed_text", None)
-            return final_text
-        except Exception:
-            logger.exception("agent invocation failed for chat %s", chat_id)
-            state["last_failed_text"] = text
-            await bot.send_message(
-                chat_id,
-                "⚠️ سرویس موقتاً در دسترس نیست. لطفاً چند لحظه بعد دوباره امتحان کنید.",
-                reply_markup=retry_keyboard(),
+    # نشانه‌گذاری همگام پیش از await روی lock تا دو پیام هم‌زمان هر دو وارد صف نشوند.
+    state["busy"] = True
+    try:
+        async with lock:
+            state["stop"] = False
+            state["last_user_text"] = text
+            state["feedback_done"] = False
+            streamer = ResponseStreamer(
+                bot, chat_id,
+                use_draft=bool(
+                    stream_text
+                    and getattr(deps.settings.bot, "stream_draft", False)
+                    and chat_id > 0
+                ),
             )
-            return None
-        finally:
-            state.pop("stop", None)
+            config = {"configurable": {"thread_id": current_thread(deps, chat_id)}}
+            if deps.usage_store is not None:
+                config["callbacks"] = [
+                    UsageCallback(
+                        deps.usage_store, user_id,
+                        getattr(deps.settings.models, "pricing", None) or None,
+                    )
+                ]
+            context = {
+                "user_id": user_id, "chat_id": chat_id, "reminder_store": deps.reminders,
+                "doc_store": deps.docs, "bot": bot, "credits": deps.credits,
+                "language": stored.get("language") or "fa",
+                "persona_name": stored.get("persona_name") or deps.settings.persona.name,
+                "persona_tone": stored.get("persona_tone") or deps.settings.persona.tone,
+            }
+            payload = (
+                {"messages": [HumanMessage(content=content)]}
+                if content is not None
+                else {"messages": [("user", text)]}
+            )
+            final_text = ""
+            in_tool_phase = False
+            try:
+                if content is not None and deps.vision_graph is not None:
+                    active_graph = deps.vision_graph
+                elif force_spec:
+                    active_graph = await _graph_for_spec(deps, force_spec)
+                else:
+                    saved_spec = stored.get("model_spec")
+                    valid_specs = {spec for spec, _ in user_model_options(deps.settings)}
+                    if saved_spec and saved_spec in valid_specs and saved_spec != deps.settings.models.main:
+                        active_graph = await _graph_for_spec(deps, saved_spec)
+                    else:
+                        active_graph = deps.graph
+                if stream_text:
+                    await streamer.start(reply_markup=stop_keyboard())
+                async for token, meta in active_graph.astream(
+                    payload, config=config, context=context, stream_mode="messages"
+                ):
+                    if state.get("stop"):
+                        nav_markup = chat_nav_keyboard() if chat_id > 0 else None
+                        await streamer.cancel(reply_markup=nav_markup)
+                        return None
+                    node = meta.get("langgraph_node")
+                    if node == "tools":
+                        in_tool_phase = True
+                        if stream_text:
+                            await streamer.update("🔍 در حال جستجو و بررسی منابع…", force=True)
+                        continue
+                    if node != "model":
+                        continue  # خروجی middlewareها (مثل خلاصه‌سازی) به کاربر نمی‌رسد
+                    if in_tool_phase:
+                        final_text = ""  # فقط نوبت پاسخ نهایی مدل؛ متن قبل از tool-call حذف می‌شود
+                        in_tool_phase = False
+                    content = getattr(token, "content", "")
+                    if isinstance(content, list):
+                        content = "".join(b.get("text", "") for b in content if isinstance(b, dict))
+                    if content:
+                        final_text += content
+                        if stream_text:
+                            await streamer.update(final_text)
+                if not final_text:
+                    graph_state = await active_graph.aget_state(config)
+                    last_message = graph_state.values["messages"][-1]
+                    content = getattr(last_message, "content", "")
+                    if isinstance(content, list):
+                        content = "".join(b.get("text", "") for b in content if isinstance(b, dict))
+                    final_text = content or ""
+                if stream_text:
+                    nav_markup = chat_nav_keyboard() if chat_id > 0 else None
+                    await streamer.finish(final_text, reply_markup=nav_markup)
+                state.pop("last_failed_text", None)
+                return final_text
+            except Exception:
+                logger.exception("agent invocation failed for chat %s", chat_id)
+                state["last_failed_text"] = text
+                if stream_text:
+                    try:
+                        await streamer.cancel()
+                    except Exception:
+                        logger.debug("streamer cancel failed for chat %s", chat_id, exc_info=True)
+                await bot.send_message(
+                    chat_id,
+                    "⚠️ سرویس موقتاً در دسترس نیست. لطفاً چند لحظه بعد دوباره امتحان کنید.",
+                    reply_markup=retry_keyboard(),
+                )
+                return None
+            finally:
+                state.pop("stop", None)
+    finally:
+        state.pop("busy", None)
 
 
 async def on_new(deps: Deps, chat_id: int) -> str:
@@ -410,24 +420,34 @@ async def on_model_set(deps: Deps, model_spec: str, user_id: int) -> str:
     try:
         async with deps.model_lock:
             previous_main = deps.settings.models.main
+            previous_graph = deps.graph
+            previous_vision = deps.vision_graph
             deps.settings.models.main = model_spec
             try:
-                deps.graph = await build_graph(deps.settings, deps.checkpointer, deps.store)
+                new_graph = await build_graph(deps.settings, deps.checkpointer, deps.store)
                 vision_spec = deps.settings.models.vision_model
                 if vision_spec and vision_spec != model_spec:
                     from agenttg.models_registry import build_model_for_spec
 
-                    deps.vision_graph = await build_graph(
+                    new_vision = await build_graph(
                         deps.settings, deps.checkpointer, deps.store,
                         model=build_model_for_spec(deps.settings, vision_spec),
                     )
                 else:
-                    deps.vision_graph = None
-            except ConfigError:
+                    new_vision = None
+                # فقط پس از ساخته‌شدن هر دو گراف، وضعیت زنده را جایگزین کن.
+                deps.graph = new_graph
+                deps.vision_graph = new_vision
+            except Exception:
                 deps.settings.models.main = previous_main
+                deps.graph = previous_graph
+                deps.vision_graph = previous_vision
                 raise
     except ConfigError:
         return "فرمت مدل نامعتبر است. نمونهٔ درست: 1xai:gpt-4o-mini"
+    except Exception as exc:
+        logger.warning("model switch to %s failed: %s", model_spec, exc)
+        return "⚠️ تغییر مدل ناموفق بود؛ مدل قبلی حفظ شد."
     return f"🤖 مدل به «{model_spec}» تغییر کرد (تا ری‌استارت بعدی)."
 
 

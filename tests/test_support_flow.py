@@ -241,6 +241,46 @@ async def test_staff_reply_failure_keeps_state_and_success_persists(settings, tm
     assert "awaiting_ticket_reply" not in deps.user_state[111]
 
 
+async def test_staff_reply_store_failure_sends_nothing_and_keeps_state(
+    settings, tmp_path, monkeypatch
+):
+    deps = await _deps(settings, tmp_path)
+    bot = TicketBot()
+    await submit_user_support(deps, bot, _user(), "پیام کاربر")
+    await handle_support_callback(deps, bot, 111, "reply", "1")
+    before = len([r for r in bot.records if r[0] == 222])
+
+    async def broken(*args, **kwargs):
+        raise RuntimeError("db locked")
+
+    monkeypatch.setattr(deps.support, "add_staff_message", broken)
+    text, _ = await handle_ticket_reply_input(deps, bot, 111, 111, "پاسخ")
+    assert "ذخیره" in text and "ناموفق" in text
+    assert len([r for r in bot.records if r[0] == 222]) == before
+    assert deps.user_state[111]["awaiting_ticket_reply"] == 1
+    assert (await deps.support.get_ticket(1))["status"] == "open"
+    assert len(await deps.support.list_messages(1)) == 1
+
+
+async def test_staff_reply_failure_restores_closed_ticket_metadata(settings, tmp_path):
+    deps = await _deps(settings, tmp_path)
+    bot = TicketBot()
+    await submit_user_support(deps, bot, _user(), "پیام کاربر")
+    await deps.support.set_status(1, "closed")
+    closed = await deps.support.get_ticket(1)
+    assert closed["status"] == "closed" and closed["closed_at"] is not None
+    deps.user_state.setdefault(111, {})["awaiting_ticket_reply"] = 1
+    bot.fail_for.add(222)
+
+    text, _ = await handle_ticket_reply_input(deps, bot, 111, 111, "پاسخ")
+    assert "ناموفق" in text
+    restored = await deps.support.get_ticket(1)
+    assert restored["status"] == "closed"
+    assert restored["closed_at"] == closed["closed_at"]
+    assert restored["updated_at"] == closed["updated_at"]
+    assert len(await deps.support.list_messages(1)) == 1
+
+
 async def test_support_callbacks_roles_close_reopen_and_view(settings, tmp_path):
     settings.bot.support_ids = [333]
     deps = await _deps(settings, tmp_path)

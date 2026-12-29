@@ -61,6 +61,8 @@ _FLAGS = (
 )
 _CANCEL_TOKENS = frozenset({"لغو", "انصراف", "cancel", "/cancel"})
 _ASCII_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+# فاصلهٔ کوتاه بین ارسال‌های موفق برای ماندن زیر سقف سراسری تلگرام در پیام همگانی.
+BROADCAST_SEND_DELAY_SECONDS = 0.05
 
 _STATUS_LABELS = {
     "pending": "⏳ در انتظار پرداخت",
@@ -697,11 +699,13 @@ async def _send_segmented(
     recipients = await segment_user_ids(deps, segment, exclude=admin_id)
     text = f"📣 پیام مدیریت:\n\n{body[:3500]}"
     sent = failed = 0
-    for uid in recipients:
+    for index, uid in enumerate(recipients):
+        delivered = False
         for attempt in range(1, 5):
             try:
                 await bot.send_message(uid, text)
                 sent += 1
+                delivered = True
                 break
             except RetryAfter as exc:
                 if attempt < 4:
@@ -717,6 +721,8 @@ async def _send_segmented(
             except Exception:
                 failed += 1
                 break
+        if delivered and index < len(recipients) - 1:
+            await asyncio.sleep(BROADCAST_SEND_DELAY_SECONDS)
     return recipients, sent, failed
 
 
