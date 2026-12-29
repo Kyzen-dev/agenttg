@@ -26,14 +26,14 @@ class AuditLog:
 
     async def setup(self) -> None:
         Path(self._db).parent.mkdir(parents=True, exist_ok=True)
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             await db.execute("PRAGMA journal_mode=WAL")
             await db.execute("PRAGMA busy_timeout=10000")
             await db.executescript(_SCHEMA)
             await db.commit()
 
     async def record(self, actor_id: int, action: str, target: str, result: str, approved_by: int | None = None, params: str = "") -> None:
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             await db.execute(
                 "INSERT INTO audit (actor_id, action, target, result, approved_by, params, ts) VALUES (?,?,?,?,?,?,?)",
                 (actor_id, action, target, result, approved_by, params, time.time()),
@@ -41,7 +41,7 @@ class AuditLog:
             await db.commit()
 
     async def recent(self, limit: int = 20) -> list[dict]:
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             async with db.execute(
                 "SELECT actor_id, action, target, result, approved_by, params, ts FROM audit ORDER BY id DESC LIMIT ?",
                 (limit,),
@@ -54,7 +54,7 @@ class AuditLog:
 
     async def prune(self, days: int = 90) -> int:
         cutoff = time.time() - days * 86400
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             cur = await db.execute("DELETE FROM audit WHERE ts < ?", (cutoff,))
             await db.commit()
             return cur.rowcount

@@ -41,14 +41,14 @@ class SupportStore:
 
     async def setup(self) -> None:
         Path(self._db).parent.mkdir(parents=True, exist_ok=True)
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             await db.execute("PRAGMA journal_mode=WAL")
             await db.execute("PRAGMA busy_timeout=10000")
             await db.executescript(_SCHEMA)
             await db.commit()
 
     async def _connect(self) -> aiosqlite.Connection:
-        db = await aiosqlite.connect(self._db)
+        db = await aiosqlite.connect(self._db, timeout=10)
         db.row_factory = aiosqlite.Row
         await db.execute("PRAGMA busy_timeout=10000")
         return db

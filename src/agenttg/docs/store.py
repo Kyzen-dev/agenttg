@@ -93,7 +93,7 @@ class DocumentStore:
 
     async def setup(self) -> None:
         Path(self._db).parent.mkdir(parents=True, exist_ok=True)
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             await db.execute("PRAGMA journal_mode=WAL")
             await db.execute("PRAGMA busy_timeout=10000")
             await db.executescript(_SCHEMA)
@@ -118,7 +118,7 @@ class DocumentStore:
     async def add(self, user_id: int, name: str, pages: list[tuple[int, str]]) -> int:
         from agenttg.docs.extract import split_chunks
 
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             cur = await db.execute(
                 "INSERT INTO documents (user_id, name, created_at) VALUES (?,?,?)",
                 (user_id, name, time.time()),
@@ -139,7 +139,7 @@ class DocumentStore:
             return doc_id
 
     async def list(self, user_id: int) -> list[dict]:
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             async with db.execute(
                 "SELECT d.id, d.name, d.created_at, COUNT(c.id) "
                 "FROM documents d LEFT JOIN chunks c ON c.doc_id = d.id AND c.user_id = d.user_id "
@@ -153,7 +153,7 @@ class DocumentStore:
 
     async def get_text(self, doc_id: int, user_id: int, max_chars: int = 8000) -> tuple[str, str] | None:
         """برگرداندن (نام سند، متن یکپارچه) فقط برای صاحب سند."""
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             async with db.execute(
                 "SELECT name FROM documents WHERE id=? AND user_id=?",
                 (doc_id, user_id),
@@ -181,7 +181,7 @@ class DocumentStore:
         return name, "\n\n".join(parts)
 
     async def delete(self, doc_id: int, user_id: int) -> bool:
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             cur = await db.execute("DELETE FROM documents WHERE id=? AND user_id=?", (doc_id, user_id))
             await db.execute("DELETE FROM chunks WHERE doc_id=? AND user_id=?", (doc_id, user_id))
             if self._fts_ready:
@@ -194,7 +194,7 @@ class DocumentStore:
 
     async def delete_all(self, user_id: int) -> int:
         """حذف همهٔ اسناد و قطعه‌های کاربر؛ تعداد اسناد حذف‌شده را برمی‌گرداند."""
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             cur = await db.execute("DELETE FROM documents WHERE user_id=?", (user_id,))
             await db.execute("DELETE FROM chunks WHERE user_id=?", (user_id,))
             if self._fts_ready:
@@ -213,7 +213,7 @@ class DocumentStore:
         if self._fts_ready:
             fts_query = " OR ".join(f'"{t}"*' for t in tokens[:12])
             try:
-                async with aiosqlite.connect(self._db) as db:
+                async with aiosqlite.connect(self._db, timeout=10) as db:
                     async with db.execute(
                         "SELECT c.doc_id, d.name, c.page, c.text, bm25(chunks_fts) AS rank "
                         "FROM chunks_fts "
@@ -231,7 +231,7 @@ class DocumentStore:
                     ]
             except Exception:
                 pass
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             async with db.execute(
                 "SELECT c.doc_id, d.name, c.page, c.text FROM chunks c JOIN documents d ON d.id=c.doc_id WHERE c.user_id=?",
                 (user_id,),

@@ -63,6 +63,18 @@ async def _payer_ids(deps) -> set[int]:
     return await _paid_ids(deps) | await _stars_ids(deps)
 
 
+async def _known_ids(deps) -> set[int] | None:
+    """Set of known user IDs, or None when the store cannot list them."""
+    store = getattr(deps, "settings_store", None)
+    if store is None or not hasattr(store, "list_known_user_records"):
+        return None
+    try:
+        return {int(r["user_id"]) for r in await store.list_known_user_records()}
+    except Exception as exc:
+        logger.debug("known ids failed: %s", exc)
+        return None
+
+
 async def _payment_counts(deps) -> dict[int, int]:
     counts: dict[int, int] = {}
     store = getattr(deps, "payments", None)
@@ -149,6 +161,9 @@ async def dashboard_data(deps, now: float | None = None) -> dict:
     pays = await _pay_stats(deps, now)
     tickets = await _ticket_counts(deps)
     payers = await _payer_ids(deps)
+    known_ids = await _known_ids(deps)
+    if known_ids is not None:
+        payers &= known_ids
     active_codes = 0
     growth = getattr(deps, "growth", None)
     if growth is not None and hasattr(growth, "count_active_codes"):
@@ -223,9 +238,12 @@ async def funnel_data(deps, now: float | None = None) -> dict:
             credit_users = set(await credits.users_with_debits())
         except Exception:
             credit_users = set()
-    payers = await _payer_ids(deps)
+    payers = await _payer_ids(deps) & known_ids
     payment_counts = await _payment_counts(deps)
-    repeat_payers = {uid for uid, count in payment_counts.items() if count >= 2}
+    repeat_payers = {
+        uid for uid, count in payment_counts.items() if count >= 2 and uid in known_ids
+    }
+    credit_users &= known_ids
 
     pays = await _pay_stats(deps, now)
     stars_count = 0
@@ -287,7 +305,7 @@ async def segment_user_ids(
     known = {int(r["user_id"]) for r in records}
     active = {int(r["user_id"]) for r in records if float(r.get("last_seen") or 0) >= week_ago}
     new = {int(r["user_id"]) for r in records if float(r.get("first_seen") or 0) >= week_ago}
-    payers = await _payer_ids(deps)
+    payers = await _payer_ids(deps) & known
 
     if segment == "all":
         result = set(known)
@@ -388,10 +406,13 @@ async def user_profile(deps, user_id: int) -> dict:
     if payments is not None:
         try:
             orders = await payments.list_user_orders(uid, 5)
-            all_orders = await payments.list_user_orders(uid, 1000)
-            paid = [o for o in all_orders if o.get("status") == "paid"]
-            paid_count = len(paid)
-            paid_total_toman = sum(int(o.get("amount_toman") or 0) for o in paid)
+            if hasattr(payments, "paid_summary"):
+                paid_count, paid_total_toman = await payments.paid_summary(uid)
+            else:
+                all_orders = await payments.list_user_orders(uid, 1000)
+                paid = [o for o in all_orders if o.get("status") == "paid"]
+                paid_count = len(paid)
+                paid_total_toman = sum(int(o.get("amount_toman") or 0) for o in paid)
         except Exception:
             orders = []
             paid_total_toman = 0

@@ -33,7 +33,7 @@ class ImageAssetStore:
     async def setup(self) -> None:
         Path(self._db).parent.mkdir(parents=True, exist_ok=True)
         self._dir.mkdir(parents=True, exist_ok=True)
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             await db.execute("PRAGMA journal_mode=WAL")
             await db.execute("PRAGMA busy_timeout=10000")
             await db.executescript(_SCHEMA)
@@ -54,7 +54,7 @@ class ImageAssetStore:
         path = self._dir / filename
         await asyncio.to_thread(path.write_bytes, data)
         created = time.time()
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             await db.execute(
                 "INSERT INTO image_assets (id, user_id, filename, prompt, genre, light, aspect, kind, size, created) "
                 "VALUES (?,?,?,?,?,?,?,?,?,?)",
@@ -86,7 +86,7 @@ class ImageAssetStore:
         }
 
     async def list(self, user_id: int, limit: int = 20) -> list[dict]:
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             async with db.execute(
                 "SELECT id, filename, prompt, genre, light, aspect, kind, size, created "
                 "FROM image_assets WHERE user_id=? ORDER BY created DESC LIMIT ?",
@@ -109,7 +109,7 @@ class ImageAssetStore:
         ]
 
     async def get(self, user_id: int, asset_id: str) -> dict | None:
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             async with db.execute(
                 "SELECT id, filename, prompt, genre, light, aspect, kind, size, created "
                 "FROM image_assets WHERE id=? AND user_id=?",
@@ -135,7 +135,7 @@ class ImageAssetStore:
         row = await self.get(user_id, asset_id)
         if not row:
             return False
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             await db.execute(
                 "DELETE FROM image_assets WHERE id=? AND user_id=?", (asset_id, int(user_id))
             )
@@ -148,7 +148,7 @@ class ImageAssetStore:
 
     async def delete_all(self, user_id: int) -> int:
         """حذف همهٔ تصاویر ذخیره‌شدهٔ کاربر (دیتابیس + فایل‌ها)؛ تعداد حذف‌شده را برمی‌گرداند."""
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             async with db.execute(
                 "SELECT filename FROM image_assets WHERE user_id=?", (int(user_id),)
             ) as cur:
@@ -165,7 +165,7 @@ class ImageAssetStore:
         return int(cur.rowcount or 0)
 
     async def prune(self, user_id: int, keep: int = 30) -> int:
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             async with db.execute(
                 "SELECT id, filename FROM image_assets WHERE user_id=? ORDER BY created DESC "
                 "LIMIT -1 OFFSET ?",

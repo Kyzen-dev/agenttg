@@ -46,6 +46,16 @@ def test_admin_logs_returns_tail(settings, tmp_path, monkeypatch):
     assert len(r.json()["lines"]) == 20
 
 
+def test_admin_logs_invalid_lines_falls_back(settings, tmp_path, monkeypatch):
+    c, deps, root = _client(settings, tmp_path, monkeypatch)
+    logs = root / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    (logs / "agenttg.log").write_text("\n".join(f"line {i}" for i in range(100)), encoding="utf-8")
+    r = c.get("/api/webapp/admin/logs?lines=abc", headers=_headers())
+    assert r.status_code == 200
+    assert len(r.json()["lines"]) == 80
+
+
 def test_admin_restart_writes_control_request(settings, tmp_path, monkeypatch):
     c, deps, root = _client(settings, tmp_path, monkeypatch)
     logs = root / "logs"
@@ -66,4 +76,6 @@ def test_admin_credits_add_and_list(settings, tmp_path, monkeypatch):
     rows = c.get("/api/webapp/admin/credits", headers=_headers()).json()
     assert any(row["user_id"] == 222 and row["credits"] == 5 for row in rows)
     assert c.post("/api/webapp/admin/credits", json={"user_id": 222, "amount": 0}, headers=_headers()).status_code == 400
+    assert c.post("/api/webapp/admin/credits", json={"user_id": 0, "amount": 5}, headers=_headers()).status_code == 400
+    assert c.post("/api/webapp/admin/credits", json={"user_id": -5, "amount": 5}, headers=_headers()).status_code == 400
     assert c.get("/api/webapp/admin/credits", headers=_headers(222)).status_code == 403

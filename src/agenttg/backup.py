@@ -25,11 +25,14 @@ DEFAULT_DB_NAMES = (
 
 
 def backup_db(src: Path, dst: Path) -> None:
-    source = sqlite3.connect(str(src))
-    target = sqlite3.connect(str(dst))
+    source = sqlite3.connect(str(src), timeout=10)
+    target = sqlite3.connect(str(dst), timeout=10)
     try:
         source.backup(target)
-        target.execute("PRAGMA integrity_check")
+        row = target.execute("PRAGMA integrity_check").fetchone()
+        result = str(row[0]) if row else ""
+        if result.lower() != "ok":
+            raise RuntimeError(f"backup integrity check failed for {src.name}: {result}")
     finally:
         target.close()
         source.close()
@@ -42,24 +45,34 @@ def run_backup(
     keep: int = KEEP,
 ) -> Path | None:
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    out = Path(root) / "backups" / stamp
-    out.mkdir(parents=True, exist_ok=True)
+    backups_root = Path(root) / "backups"
+    out = backups_root / stamp
+    suffix = 1
+    while out.exists():
+        out = backups_root / f"{stamp}-{suffix}"
+        suffix += 1
+    out.mkdir(parents=True, exist_ok=False)
     copied = 0
-    for name in db_names:
-        src = Path(data_dir) / name
-        if not src.exists():
-            continue
-        backup_db(src, out / name)
-        copied += 1
-        print(f"backup: {name} -> {out / name}")
-    assets = Path(data_dir) / "voice-assets"
-    if assets.is_dir() and any(assets.iterdir()):
-        shutil.copytree(assets, out / "voice-assets", dirs_exist_ok=True)
-        copied += 1
-        print(f"backup: voice-assets -> {out / 'voice-assets'}")
-    if copied == 0:
+    try:
+        for name in db_names:
+            src = Path(data_dir) / name
+            if not src.exists():
+                continue
+            backup_db(src, out / name)
+            copied += 1
+            print(f"backup: {name} -> {out / name}")
+        for folder_name in ("voice-assets", "images"):
+            assets = Path(data_dir) / folder_name
+            if assets.is_dir() and any(assets.iterdir()):
+                shutil.copytree(assets, out / folder_name, dirs_exist_ok=True)
+                copied += 1
+                print(f"backup: {folder_name} -> {out / folder_name}")
+        if copied == 0:
+            shutil.rmtree(out, ignore_errors=True)
+            return None
+    except Exception:
         shutil.rmtree(out, ignore_errors=True)
-        return None
+        raise
     backups = sorted((p for p in (Path(root) / "backups").iterdir() if p.is_dir()), reverse=True)
     for old in backups[keep:]:
         shutil.rmtree(old, ignore_errors=True)

@@ -26,7 +26,7 @@ class AliasStore:
 
     async def setup(self) -> None:
         Path(self._db).parent.mkdir(parents=True, exist_ok=True)
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             await db.execute("PRAGMA journal_mode=WAL")
             await db.execute("PRAGMA busy_timeout=10000")
             await db.executescript(_SCHEMA)
@@ -36,7 +36,7 @@ class AliasStore:
         key = normalize(alias)
         if not key:
             raise ValueError("alias خالی است")
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             await db.execute(
                 "INSERT INTO chat_aliases (user_id, alias, chat_id, title) VALUES (?,?,?,?) "
                 "ON CONFLICT(user_id, alias) DO UPDATE SET chat_id=excluded.chat_id, title=excluded.title",
@@ -46,7 +46,7 @@ class AliasStore:
 
     async def get(self, user_id: int, alias: str) -> dict | None:
         key = normalize(alias)
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             async with db.execute(
                 "SELECT chat_id, title FROM chat_aliases WHERE user_id=? AND alias=?",
                 (user_id, key),
@@ -55,7 +55,7 @@ class AliasStore:
         return {"chat_id": int(row[0]), "title": row[1] or ""} if row else None
 
     async def list(self, user_id: int) -> list[dict]:
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             async with db.execute(
                 "SELECT alias, chat_id, title FROM chat_aliases WHERE user_id=? ORDER BY alias",
                 (user_id,),
@@ -65,7 +65,7 @@ class AliasStore:
 
     async def delete(self, user_id: int, alias: str) -> bool:
         key = normalize(alias)
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             cur = await db.execute(
                 "DELETE FROM chat_aliases WHERE user_id=? AND alias=?", (user_id, key)
             )

@@ -228,7 +228,7 @@ async def _existing_thread_ids(deps: Deps, user_id: int) -> list[str]:
     if not path.exists():
         return candidates
     try:
-        async with aiosqlite.connect(f"file:{path}?mode=ro", uri=True) as db:
+        async with aiosqlite.connect(f"file:{path}?mode=ro", uri=True, timeout=10) as db:
             async with db.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name='checkpoints'"
             ) as cur:
@@ -277,7 +277,7 @@ async def _delete_journal_messages(deps: Deps, user_id: int) -> int:
     if not path.exists():
         return 0
     try:
-        async with aiosqlite.connect(path) as db:
+        async with aiosqlite.connect(path, timeout=10) as db:
             cur = await db.execute("DELETE FROM messages WHERE user_id=?", (int(user_id),))
             await db.commit()
             return int(cur.rowcount or 0)

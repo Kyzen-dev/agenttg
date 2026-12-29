@@ -320,7 +320,6 @@ def _private_back_markup(update) -> InlineKeyboardMarkup | None:
 async def _post_init(app: Application) -> None:
     if app.bot_data.get("_runtime_ready"):
         return
-    app.bot_data["_runtime_ready"] = True
     settings = app.bot_data["settings"]
     journal = MessageJournal(actions_db_path(settings))
     await journal.setup()
@@ -340,20 +339,29 @@ async def _post_init(app: Application) -> None:
     aliases = AliasStore(actions_db_path(settings))
     await aliases.setup()
     app.bot_data["aliases"] = aliases
-    await app.bot.set_my_commands([BotCommand(c, d) for c, d in commands_for(False)])
+    try:
+        await app.bot.set_my_commands([BotCommand(c, d) for c, d in commands_for(False)])
+    except Exception as exc:
+        logger.warning("set_my_commands failed (non-fatal): %s", exc)
     for admin_id in settings.bot.admin_ids:
-        await app.bot.set_my_commands(
-            [BotCommand(c, d) for c, d in commands_for(True)],
-            scope=BotCommandScopeChat(chat_id=admin_id),
-        )
+        try:
+            await app.bot.set_my_commands(
+                [BotCommand(c, d) for c, d in commands_for(True)],
+                scope=BotCommandScopeChat(chat_id=admin_id),
+            )
+        except Exception as exc:
+            logger.warning("set_my_commands for admin %s failed (non-fatal): %s", admin_id, exc)
     admin_set = set(settings.bot.admin_ids)
     for support_id in settings.bot.support_ids:
         if support_id in admin_set:
             continue
-        await app.bot.set_my_commands(
-            [BotCommand(c, d) for c, d in commands_for(False, is_support=True)],
-            scope=BotCommandScopeChat(chat_id=support_id),
-        )
+        try:
+            await app.bot.set_my_commands(
+                [BotCommand(c, d) for c, d in commands_for(False, is_support=True)],
+                scope=BotCommandScopeChat(chat_id=support_id),
+            )
+        except Exception as exc:
+            logger.warning("set_my_commands for support %s failed (non-fatal): %s", support_id, exc)
     if settings.webapp.enabled and settings.webapp.public_url.startswith("https://"):
         from telegram import MenuButtonWebApp, WebAppInfo
 
@@ -363,6 +371,7 @@ async def _post_init(app: Application) -> None:
             )
         except Exception as exc:
             logger.warning("set_chat_menu_button failed (non-fatal): %s", exc)
+    app.bot_data["_runtime_ready"] = True
 
 
 async def _cmd_start(update, context):
@@ -374,14 +383,25 @@ async def _cmd_start(update, context):
             candidate = int(context.args[0][4:])
         except ValueError:
             candidate = 0
-        if candidate and candidate != uid:
+        if candidate > 0 and candidate != uid:
             referrer = candidate
     if deps.credits is not None:
-        is_new = not await deps.credits.history(uid, 1)
-        await deps.credits.ensure_welcome(uid)
-        if is_new and referrer:
-            await deps.credits.add(referrer, 1, f"referral:{uid}")
-            await deps.credits.add(uid, 1, "referral_welcome")
+        try:
+            if hasattr(deps.credits, "start_user"):
+                _, referral_granted = await deps.credits.start_user(uid, referrer)
+            else:
+                # سازگاری با استورهای سادهٔ تست
+                is_new = not await deps.credits.history(uid, 1)
+                await deps.credits.ensure_welcome(uid)
+                referral_granted = False
+                if is_new and referrer:
+                    await deps.credits.add(referrer, 1, f"referral:{uid}")
+                    await deps.credits.add(uid, 1, "referral_welcome")
+                    referral_granted = True
+        except Exception as exc:
+            logger.warning("start grants failed for %s: %s", uid, exc)
+            referral_granted = False
+        if referral_granted and referrer:
             try:
                 await context.bot.send_message(
                     referrer, "🎁 یک کاربر جدید با لینک دعوت تو وارد شد و ۱ اعتبار هدیه گرفتی!"
@@ -891,12 +911,16 @@ async def _cmd_docs(update, context):
 
 async def _cmd_forgetdoc(update, context):
     deps = context.bot_data["deps"]
-    if not context.args or not context.args[0].isdigit():
+    try:
+        doc_id = int(context.args[0]) if context.args and context.args[0].isdigit() else None
+    except ValueError:
+        doc_id = None
+    if doc_id is None:
         await update.message.reply_text(
             "استفاده: /forgetdoc <شناسهٔ سند>", reply_markup=_private_back_markup(update)
         )
         return
-    ok = await on_forgetdoc(deps, int(context.args[0]), update.effective_user.id)
+    ok = await on_forgetdoc(deps, doc_id, update.effective_user.id)
     await update.message.reply_text(
         "🗑 سند حذف شد." if ok else "سند پیدا نشد.",
         reply_markup=_private_back_markup(update),
@@ -1798,7 +1822,15 @@ async def _on_callback(update, context):
         if last:
             await h.on_text(deps, chat_id, uid, last, context.bot)
     elif data.startswith("cancel_reminder:"):
-        reminder_id = int(data.split(":", 1)[1])
+        try:
+            reminder_id = int(data.split(":", 1)[1])
+        except (ValueError, IndexError):
+            await _safe_edit(
+                query,
+                "⚠️ درخواست نامعتبر است.",
+                reply_markup=InlineKeyboardMarkup([back_row()]),
+            )
+            return
         ok = await on_cancel_reminder(deps, reminder_id, uid)
         text, markup = await on_reminders(deps, uid, context.bot)
         prefix = "🗑 حذف شد.\n\n" if ok else "یادآور پیدا نشد.\n\n"
@@ -2021,7 +2053,15 @@ async def _on_callback(update, context):
             await _safe_edit(query, "⚠️ سامانهٔ تأیید آماده نیست؛ ربات را یک‌بار ری‌استارت کن.")
             return
         approved = data.startswith("approve:")
-        ok = await approvals.resolve(int(data.split(":", 1)[1]), approved, uid)
+        try:
+            approval_id = int(data.split(":", 1)[1])
+        except (ValueError, IndexError):
+            approval_id = None
+        ok = (
+            await approvals.resolve(approval_id, approved, uid)
+            if approval_id is not None
+            else False
+        )
         logger.info("approval callback id=%s approved=%s by=%s ok=%s", data, approved, uid, ok)
         suffix = "✅ تأیید و اجرا شد" if ok and approved else "❌ رد شد" if ok else "⏱ منقضی یا نامعتبر"
         base_text = "⚠️ درخواست اکشن حساس"

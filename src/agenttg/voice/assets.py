@@ -42,7 +42,7 @@ class VoiceAssetStore:
     async def setup(self) -> None:
         Path(self._db).parent.mkdir(parents=True, exist_ok=True)
         self._dir.mkdir(parents=True, exist_ok=True)
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             await db.execute("PRAGMA journal_mode=WAL")
             await db.execute("PRAGMA busy_timeout=10000")
             await db.executescript(_SCHEMA)
@@ -55,7 +55,7 @@ class VoiceAssetStore:
         await asyncio.to_thread(path.write_bytes, data)
         duration = _duration(data)
         created = time.time()
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             await db.execute(
                 "INSERT INTO voice_assets (id, user_id, filename, text, model, voice, size, duration, created) "
                 "VALUES (?,?,?,?,?,?,?,?,?)",
@@ -69,7 +69,7 @@ class VoiceAssetStore:
         }
 
     async def list(self, user_id: int, limit: int = 20) -> list[dict]:
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             async with db.execute(
                 "SELECT id, filename, text, model, voice, size, duration, created "
                 "FROM voice_assets WHERE user_id=? ORDER BY created DESC LIMIT ?",
@@ -85,7 +85,7 @@ class VoiceAssetStore:
         ]
 
     async def get(self, user_id: int, asset_id: str) -> dict | None:
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             async with db.execute(
                 "SELECT id, filename, text, model, voice, size, duration, created "
                 "FROM voice_assets WHERE id=? AND user_id=?",
@@ -104,7 +104,7 @@ class VoiceAssetStore:
         row = await self.get(user_id, asset_id)
         if not row:
             return False
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             await db.execute("DELETE FROM voice_assets WHERE id=? AND user_id=?", (asset_id, user_id))
             await db.commit()
         try:
@@ -115,7 +115,7 @@ class VoiceAssetStore:
 
     async def delete_all(self, user_id: int) -> int:
         """حذف همهٔ دارایی‌های صوتی کاربر (دیتابیس + فایل‌ها)؛ تعداد حذف‌شده را برمی‌گرداند."""
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             async with db.execute(
                 "SELECT filename FROM voice_assets WHERE user_id=?", (int(user_id),)
             ) as cur:
@@ -132,7 +132,7 @@ class VoiceAssetStore:
         return int(cur.rowcount or 0)
 
     async def prune(self, user_id: int, keep: int = 20) -> int:
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             async with db.execute(
                 "SELECT id, filename FROM voice_assets WHERE user_id=? ORDER BY created DESC LIMIT -1 OFFSET ?",
                 (user_id, keep),

@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import aiosqlite
@@ -22,6 +23,7 @@ CREATE TABLE IF NOT EXISTS usage (
     ts REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_usage_ts ON usage (ts);
+CREATE INDEX IF NOT EXISTS idx_usage_user_ts ON usage (user_id, ts);
 """
 
 # قیمت پیش‌فرض هر ۱ میلیون توکن [ورودی، خروجی] — قابل بازنویسی با config.models.pricing
@@ -57,11 +59,19 @@ class UsageStore:
     def __init__(self, db_path: str | Path) -> None:
         self._db = str(db_path)
 
+    @asynccontextmanager
+    async def _conn(self):
+        db = await aiosqlite.connect(self._db, timeout=10)
+        try:
+            await db.execute("PRAGMA busy_timeout=10000")
+            yield db
+        finally:
+            await db.close()
+
     async def setup(self) -> None:
         Path(self._db).parent.mkdir(parents=True, exist_ok=True)
-        async with aiosqlite.connect(self._db) as db:
+        async with self._conn() as db:
             await db.execute("PRAGMA journal_mode=WAL")
-            await db.execute("PRAGMA busy_timeout=10000")
             await db.executescript(_SCHEMA)
             await db.commit()
 
@@ -74,7 +84,7 @@ class UsageStore:
         cost: float,
         ts: float | None = None,
     ) -> None:
-        async with aiosqlite.connect(self._db) as db:
+        async with self._conn() as db:
             await db.execute(
                 "INSERT INTO usage (user_id, model, input_tokens, output_tokens, cost, ts) "
                 "VALUES (?,?,?,?,?,?)",
@@ -108,21 +118,21 @@ class UsageStore:
 
     async def prune(self, days: int = 90) -> int:
         cutoff = time.time() - days * 86400
-        async with aiosqlite.connect(self._db) as db:
+        async with self._conn() as db:
             cur = await db.execute("DELETE FROM usage WHERE ts < ?", (cutoff,))
             await db.commit()
             return cur.rowcount
 
     async def delete_user(self, user_id: int) -> int:
         """حذف رکوردهای مصرف یک کاربر (برای حذف حساب/داده)."""
-        async with aiosqlite.connect(self._db) as db:
+        async with self._conn() as db:
             cur = await db.execute("DELETE FROM usage WHERE user_id=?", (int(user_id),))
             await db.commit()
             return int(cur.rowcount or 0)
 
     async def summary(self, days: int = 7) -> dict:
         since = time.time() - days * 86400
-        async with aiosqlite.connect(self._db) as db:
+        async with self._conn() as db:
             async with db.execute(
                 "SELECT model, SUM(input_tokens), SUM(output_tokens), SUM(cost) FROM usage "
                 "WHERE ts >= ? GROUP BY model ORDER BY SUM(cost) DESC, SUM(input_tokens + output_tokens) DESC",
@@ -167,7 +177,7 @@ class UsageStore:
     async def user_summary(self, user_id: int, days: int = 7) -> dict:
         """مصرف یک کاربر در بازه: تعداد فراخوانی مدل، توکن و هزینهٔ تخمینی."""
         since = time.time() - days * 86400
-        async with aiosqlite.connect(self._db) as db:
+        async with self._conn() as db:
             async with db.execute(
                 "SELECT COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0), "
                 "COALESCE(SUM(cost), 0), COUNT(*) FROM usage WHERE user_id=? AND ts>=?",

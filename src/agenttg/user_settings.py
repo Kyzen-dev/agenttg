@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import aiosqlite
+
+_DIGITS_TRANS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
 
 _FIELDS = (
     "voice_mode",
@@ -66,11 +69,19 @@ class UserSettingsStore:
     def __init__(self, db_path: str | Path) -> None:
         self._db = str(db_path)
 
+    @asynccontextmanager
+    async def _conn(self):
+        db = await aiosqlite.connect(self._db, timeout=10)
+        try:
+            await db.execute("PRAGMA busy_timeout=10000")
+            yield db
+        finally:
+            await db.close()
+
     async def setup(self) -> None:
         Path(self._db).parent.mkdir(parents=True, exist_ok=True)
-        async with aiosqlite.connect(self._db) as db:
+        async with self._conn() as db:
             await db.execute("PRAGMA journal_mode=WAL")
-            await db.execute("PRAGMA busy_timeout=10000")
             await db.executescript(_SCHEMA + _BLOCKED_SCHEMA + _KNOWN_SCHEMA)
             async with db.execute("PRAGMA table_info(user_settings)") as cur:
                 columns = {row[1] for row in await cur.fetchall()}
@@ -93,7 +104,7 @@ class UserSettingsStore:
             await db.commit()
 
     async def get(self, user_id: int) -> dict:
-        async with aiosqlite.connect(self._db) as db:
+        async with self._conn() as db:
             async with db.execute(
                 f"SELECT {', '.join(_FIELDS)} FROM user_settings WHERE user_id=?",
                 (user_id,),
@@ -113,7 +124,7 @@ class UserSettingsStore:
         updates = ", ".join(
             f"{col}=COALESCE(excluded.{col}, user_settings.{col})" for col in _FIELDS
         )
-        async with aiosqlite.connect(self._db) as db:
+        async with self._conn() as db:
             await db.execute(
                 f"INSERT INTO user_settings (user_id, {', '.join(_FIELDS)}, updated_at) "
                 f"VALUES (?,{placeholders},?) ON CONFLICT(user_id) DO UPDATE SET "
@@ -132,7 +143,7 @@ class UserSettingsStore:
         now = time.time()
         clean_username = (username or "").strip().lstrip("@") or None
         clean_name = (full_name or "").strip() or None
-        async with aiosqlite.connect(self._db) as db:
+        async with self._conn() as db:
             await db.execute("PRAGMA busy_timeout=10000")
             await db.execute(
                 "INSERT INTO known_users (user_id, first_seen, last_seen, username, full_name) "
@@ -145,7 +156,7 @@ class UserSettingsStore:
             await db.commit()
 
     async def list_known_users(self) -> list[int]:
-        async with aiosqlite.connect(self._db) as db:
+        async with self._conn() as db:
             async with db.execute("SELECT user_id FROM known_users ORDER BY user_id") as cur:
                 rows = await cur.fetchall()
         return [int(row[0]) for row in rows]
@@ -159,7 +170,7 @@ class UserSettingsStore:
         if limit is not None:
             sql += " LIMIT ?"
             params = (int(limit),)
-        async with aiosqlite.connect(self._db) as db:
+        async with self._conn() as db:
             async with db.execute(sql, params) as cur:
                 rows = await cur.fetchall()
         return [
@@ -174,7 +185,7 @@ class UserSettingsStore:
         ]
 
     async def get_known_user(self, user_id: int) -> dict | None:
-        async with aiosqlite.connect(self._db) as db:
+        async with self._conn() as db:
             async with db.execute(
                 "SELECT user_id, first_seen, last_seen, username, full_name "
                 "FROM known_users WHERE user_id=?",
@@ -197,10 +208,11 @@ class UserSettingsStore:
         if not text:
             return []
         clean = text.lstrip("@")
+        normalized = clean.translate(_DIGITS_TRANS)
         params: list = []
-        if clean.isdigit():
+        if normalized.isdigit():
             where = "user_id = ? OR username LIKE ? ESCAPE '\\' OR full_name LIKE ? ESCAPE '\\'"
-            params.extend([int(clean)])
+            params.extend([int(normalized)])
             like = f"%{_escape_like(clean)}%"
             params.extend([like, like])
         else:
@@ -208,7 +220,7 @@ class UserSettingsStore:
             like = f"%{_escape_like(clean)}%"
             params.extend([like, like])
         params.append(int(limit))
-        async with aiosqlite.connect(self._db) as db:
+        async with self._conn() as db:
             async with db.execute(
                 "SELECT user_id, first_seen, last_seen, username, full_name "
                 f"FROM known_users WHERE {where} ORDER BY last_seen DESC LIMIT ?",
@@ -234,7 +246,7 @@ class UserSettingsStore:
         now = time.time()
         day_ago = now - 86400
         week_ago = now - 7 * 86400
-        async with aiosqlite.connect(self._db) as db:
+        async with self._conn() as db:
             async with db.execute(
                 "SELECT COUNT(*), "
                 "COALESCE(SUM(CASE WHEN last_seen >= ? THEN 1 ELSE 0 END), 0), "
@@ -253,7 +265,7 @@ class UserSettingsStore:
         }
 
     async def block(self, user_id: int, reason: str = "") -> None:
-        async with aiosqlite.connect(self._db) as db:
+        async with self._conn() as db:
             await db.execute(
                 "INSERT INTO blocked_users (user_id, reason, ts) VALUES (?,?,?) "
                 "ON CONFLICT(user_id) DO UPDATE SET reason=excluded.reason, ts=excluded.ts",
@@ -262,20 +274,20 @@ class UserSettingsStore:
             await db.commit()
 
     async def unblock(self, user_id: int) -> bool:
-        async with aiosqlite.connect(self._db) as db:
+        async with self._conn() as db:
             cur = await db.execute("DELETE FROM blocked_users WHERE user_id=?", (int(user_id),))
             await db.commit()
             return cur.rowcount == 1
 
     async def is_blocked(self, user_id: int) -> bool:
-        async with aiosqlite.connect(self._db) as db:
+        async with self._conn() as db:
             async with db.execute(
                 "SELECT 1 FROM blocked_users WHERE user_id=?", (int(user_id),)
             ) as cur:
                 return await cur.fetchone() is not None
 
     async def list_blocked(self, limit: int = 50) -> list[dict]:
-        async with aiosqlite.connect(self._db) as db:
+        async with self._conn() as db:
             async with db.execute(
                 "SELECT user_id, reason, ts FROM blocked_users ORDER BY ts DESC LIMIT ?",
                 (int(limit),),
@@ -284,13 +296,13 @@ class UserSettingsStore:
         return [{"user_id": r[0], "reason": r[1] or "", "ts": r[2]} for r in rows]
 
     async def count_blocked(self) -> int:
-        async with aiosqlite.connect(self._db) as db:
+        async with self._conn() as db:
             async with db.execute("SELECT COUNT(*) FROM blocked_users") as cur:
                 row = await cur.fetchone()
         return int(row[0] or 0) if row else 0
 
     async def blocked_reason(self, user_id: int) -> str | None:
-        async with aiosqlite.connect(self._db) as db:
+        async with self._conn() as db:
             async with db.execute(
                 "SELECT reason FROM blocked_users WHERE user_id=?", (int(user_id),)
             ) as cur:
@@ -299,9 +311,9 @@ class UserSettingsStore:
 
     async def delete_user(self, user_id: int) -> bool:
         """حذف تنظیمات و وضعیت مسدودی کاربر (برای پاک‌سازی داده توسط ادمین)."""
-        async with aiosqlite.connect(self._db) as db:
-            cur = await db.execute("DELETE FROM user_settings WHERE user_id=?", (int(user_id),))
-            await db.execute("DELETE FROM blocked_users WHERE user_id=?", (int(user_id),))
-            await db.execute("DELETE FROM known_users WHERE user_id=?", (int(user_id),))
+        async with self._conn() as db:
+            cur1 = await db.execute("DELETE FROM user_settings WHERE user_id=?", (int(user_id),))
+            cur2 = await db.execute("DELETE FROM blocked_users WHERE user_id=?", (int(user_id),))
+            cur3 = await db.execute("DELETE FROM known_users WHERE user_id=?", (int(user_id),))
             await db.commit()
-            return cur.rowcount == 1
+            return (cur1.rowcount or 0) + (cur2.rowcount or 0) + (cur3.rowcount or 0) > 0

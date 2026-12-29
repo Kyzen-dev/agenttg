@@ -727,7 +727,14 @@ async def on_pending_payment_track(deps: Deps, uid: int, text: str, bot=None) ->
     if len(code) < 3:
         state["awaiting_payment_track"] = str(order_id)
         return "کد پیگیری خیلی کوتاه است؛ لطفاً کد کامل‌تر (مثلاً ۶ رقم) را بفرست یا /cancel بزن."
-    await store.update_order(str(order_id), track_code=code, status="awaiting_review")
+    changed = await store.update_order(str(order_id), track_code=code, status="awaiting_review")
+    if changed is False:
+        fresh = await store.get(str(order_id)) or order
+        if fresh.get("status") == "paid":
+            return "✅ این سفارش قبلاً تأیید شده است."
+        if fresh.get("status") == "canceled":
+            return "❌ این سفارش لغو شده است؛ لطفاً سفارش تازه بساز."
+        return "⚠️ ثبت کد پیگیری ممکن نشد؛ کمی بعد دوباره تلاش کن."
     package = PACKAGES.get(order.get("package", ""), {})
     if bot is not None:
         for admin_id in deps.settings.bot.admin_ids:
@@ -840,7 +847,18 @@ async def on_admin_payment_action(
                 "⚠️ این سفارش قبلاً پرداخت شده و قابل رد نیست.",
                 InlineKeyboardMarkup([[_admin_list_button()]]),
             )
-        await store.set_status(order_id, "canceled")
+        changed = await store.set_status(order_id, "canceled")
+        if not changed:
+            fresh = await store.get(order_id) or order
+            if fresh.get("status") == "paid":
+                return (
+                    "⚠️ این سفارش هم‌زمان پرداخت شد و قابل رد نیست.",
+                    InlineKeyboardMarkup([[_admin_list_button()]]),
+                )
+            return (
+                "⚠️ تغییر وضعیت این سفارش ممکن نشد؛ دوباره تلاش کن.",
+                InlineKeyboardMarkup([[_admin_list_button()]]),
+            )
         await release_order_promo(getattr(deps, "growth", None), order_id)
         await _record_pay_audit(deps, admin_id, "pay_reject", order_id)
         if bot is not None:

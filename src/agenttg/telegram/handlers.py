@@ -183,7 +183,11 @@ async def on_text(
 ) -> str | None:
     stored: dict = {}
     if deps.settings_store is not None:
-        stored = await deps.settings_store.get(user_id)
+        try:
+            stored = await deps.settings_store.get(user_id)
+        except Exception as exc:
+            logger.warning("settings load failed for %s: %s", user_id, exc)
+            stored = {}
         if stored:
             state = deps.user_state.setdefault(user_id, {})
             for key, value in stored.items():
@@ -201,7 +205,7 @@ async def on_text(
         if not allowed:
             await bot.send_message(
                 chat_id,
-                f"⏳ کمی آرام‌تر! لطفاً {retry_after} ثانیه بعد دوباره بفرست.",
+                f"⏳ کمی آرام‌تر! لطفاً {_fa_num(int(round(float(retry_after))))} ثانیه بعد دوباره بفرست.",
                 reply_markup=back_markup_for(chat_id),
             )
             return None
@@ -281,7 +285,11 @@ async def on_text(
                         await streamer.update(final_text)
             if not final_text:
                 graph_state = await active_graph.aget_state(config)
-                final_text = graph_state.values["messages"][-1].content
+                last_message = graph_state.values["messages"][-1]
+                content = getattr(last_message, "content", "")
+                if isinstance(content, list):
+                    content = "".join(b.get("text", "") for b in content if isinstance(b, dict))
+                final_text = content or ""
             if stream_text:
                 nav_markup = chat_nav_keyboard() if chat_id > 0 else None
                 await streamer.finish(final_text, reply_markup=nav_markup)

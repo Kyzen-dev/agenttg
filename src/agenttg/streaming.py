@@ -201,6 +201,20 @@ class ResponseStreamer:
                 )
             raise
 
+    async def _send_formatted(self, text: str, **kwargs):
+        """Send an HTML-formatted chunk; fall back to plain text if Telegram rejects entities."""
+        try:
+            return await self._bot.send_message(
+                self._chat_id, format_html(text), parse_mode="HTML", **kwargs
+            )
+        except BadRequest as exc:
+            message = str(exc)
+            if "parse" in message.lower() or "entit" in message.lower():
+                return await self._bot.send_message(
+                    self._chat_id, text, parse_mode=None, **kwargs
+                )
+            raise
+
     async def update(self, text: str, force: bool = False) -> None:
         if not self._draft_active and self._msg is None:
             return
@@ -243,8 +257,8 @@ class ResponseStreamer:
                 extra = {"reply_to_message_id": self._reply_to} if i == 0 and self._reply_to else {}
                 messages.append(
                     await _retrying(
-                        lambda c=chunk, m=markup, e=extra: self._bot.send_message(
-                            self._chat_id, format_html(c), reply_markup=m, parse_mode="HTML", **e
+                        lambda c=chunk, m=markup, e=extra: self._send_formatted(
+                            c, reply_markup=m, **e
                         )
                     )
                 )
@@ -257,9 +271,7 @@ class ResponseStreamer:
             else:
                 messages.append(
                     await _retrying(
-                        lambda c=chunk, m=markup: self._bot.send_message(
-                            self._chat_id, format_html(c), reply_markup=m, parse_mode="HTML"
-                        )
+                        lambda c=chunk, m=markup: self._send_formatted(c, reply_markup=m)
                     )
                 )
         return messages

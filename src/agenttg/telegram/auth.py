@@ -1,6 +1,7 @@
 """Allowlist/admin/support auth as a PTB group=-1 TypeHandler-compatible callable."""
 from __future__ import annotations
 
+import inspect
 import time
 
 from telegram.ext import ApplicationHandlerStop
@@ -43,6 +44,19 @@ class AuthMiddleware:
         self._last_touch: dict[int, float] = {}
         self._touch_meta: bool | None = None
 
+    def _touch_accepts_meta(self) -> bool:
+        if self._touch_meta is not None:
+            return self._touch_meta
+        try:
+            params = inspect.signature(self._user_touch).parameters
+            accepts = "username" in params or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+            )
+        except (TypeError, ValueError):
+            accepts = True
+        self._touch_meta = accepts
+        return accepts
+
     async def _touch(self, user_id: int, username: str | None = None, full_name: str | None = None) -> None:
         if self._user_touch is None:
             return
@@ -50,20 +64,17 @@ class AuthMiddleware:
         last = self._last_touch.get(user_id)
         if last is not None and now - last < _TOUCH_INTERVAL_SECONDS:
             return
+        if len(self._last_touch) > 5000:
+            cutoff = now - 2 * 86400
+            stale = [uid for uid, ts in self._last_touch.items() if ts < cutoff]
+            for uid in stale:
+                self._last_touch.pop(uid, None)
         self._last_touch[user_id] = now
         try:
-            if self._touch_meta is True:
+            if self._touch_accepts_meta():
                 await self._user_touch(user_id, username=username, full_name=full_name)
-            elif self._touch_meta is False:
-                await self._user_touch(user_id)
             else:
-                try:
-                    await self._user_touch(user_id, username=username, full_name=full_name)
-                    self._touch_meta = True
-                except TypeError:
-                    # سازگاری با تست‌ها/فراخوان‌های قدیمی که فقط user_id می‌گیرند
-                    self._touch_meta = False
-                    await self._user_touch(user_id)
+                await self._user_touch(user_id)
         except Exception:
             self._last_touch.pop(user_id, None)
 

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import time
-from collections import defaultdict, deque
+from collections import deque
 
 
 class RateLimiter:
@@ -10,13 +10,19 @@ class RateLimiter:
         self.per_minute = per_minute
         self.per_hour = per_hour
         self.per_day = per_day
-        self._hits: dict[int, deque[float]] = defaultdict(deque)
+        self._hits: dict[int, deque[float]] = {}
+        self._checks = 0
 
     def _evaluate(self, user_id: int, now: float) -> tuple[bool, int]:
-        hits = self._hits[user_id]
+        hits = self._hits.get(user_id)
+        if not hits:
+            return True, 0
         window = 86400 if self.per_day else 3600
         while hits and now - hits[0] > window:
             hits.popleft()
+        if not hits:
+            self._hits.pop(user_id, None)
+            return True, 0
         minute_hits = [t for t in hits if now - t <= 60]
         hour_hits = [t for t in hits if now - t <= 3600]
         if len(minute_hits) >= self.per_minute:
@@ -27,12 +33,29 @@ class RateLimiter:
             return False, max(1, int(86400 - (now - hits[0])))
         return True, 0
 
+    def _prune(self, now: float) -> None:
+        window = 86400 if self.per_day else 3600
+        stale = [
+            uid
+            for uid, hits in self._hits.items()
+            if not hits or now - hits[-1] > window
+        ]
+        for uid in stale:
+            self._hits.pop(uid, None)
+
     def check(self, user_id: int, now: float | None = None) -> tuple[bool, int]:
         """Return (allowed, retry_after_seconds) and record the hit if allowed."""
         now = now or time.monotonic()
+        self._checks += 1
+        if self._checks % 256 == 0:
+            self._prune(now)
         allowed, retry_after = self._evaluate(user_id, now)
         if allowed:
-            self._hits[user_id].append(now)
+            hits = self._hits.get(user_id)
+            if hits is None:
+                hits = deque()
+                self._hits[user_id] = hits
+            hits.append(now)
         return allowed, retry_after
 
     def peek(self, user_id: int, now: float | None = None) -> tuple[bool, int]:

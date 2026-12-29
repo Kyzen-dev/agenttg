@@ -71,6 +71,7 @@ CREATE TABLE IF NOT EXISTS seen_messages (
     matched_order TEXT,
     PRIMARY KEY (source, dedupe_key)
 );
+CREATE INDEX IF NOT EXISTS idx_seen_received ON seen_messages (received_at);
 """
 
 _UPDATABLE_FIELDS = {
@@ -127,14 +128,14 @@ class PaymentStore:
 
     async def setup(self) -> None:
         Path(self._db).parent.mkdir(parents=True, exist_ok=True)
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             await db.execute("PRAGMA journal_mode=WAL")
             await db.execute("PRAGMA busy_timeout=10000")
             await db.executescript(_SCHEMA)
             await db.commit()
 
     async def _connect(self) -> aiosqlite.Connection:
-        db = await aiosqlite.connect(self._db)
+        db = await aiosqlite.connect(self._db, timeout=10)
         db.row_factory = aiosqlite.Row
         await db.execute("PRAGMA busy_timeout=10000")
         return db
@@ -157,58 +158,75 @@ class PaymentStore:
         now = time.time()
         order_id = order_id or f"ord-{uuid4().hex[:10]}"
         usdt_units: int | None = None
-        if method == "card" and amount_toman is not None:
-            amount_toman = await self._unique_card_amount(int(amount_toman), now)
-        if method == "crypto" and amount_usdt is not None:
-            amount_usdt, usdt_units = await self._unique_crypto_amount(float(amount_usdt), now)
-        elif amount_usdt is not None:
-            usdt_units = int(round(float(amount_usdt) * 1_000_000))
         expires_at = now + max(1, int(ttl_minutes)) * 60
         db = await self._connect()
         try:
-            await db.execute(
-                "INSERT INTO orders (order_id, user_id, chat_id, package, credits, method, "
-                "amount_toman, amount_usdt, usdt_units, status, provider, meta, created_at, "
-                "updated_at, expires_at) VALUES (?,?,?,?,?,?,?,?,?, 'pending', ?, ?, ?, ?, ?)",
-                (
-                    order_id,
-                    int(user_id),
-                    int(chat_id) if chat_id is not None else None,
-                    package,
-                    int(credits),
-                    method,
-                    int(amount_toman) if amount_toman is not None else None,
-                    amount_usdt,
-                    usdt_units,
-                    provider,
-                    json.dumps(meta or {}, ensure_ascii=False),
-                    now,
-                    now,
-                    expires_at,
-                ),
-            )
-            await db.commit()
+            # انتخاب مبلغ یکتا و درج سفارش در یک تراکنش نوشتن تا درخواست‌های هم‌زمان
+            # هرگز مبلغ یکسان نگیرند (وگرنه واریز به سفارش اشتباه نسبت داده می‌شود).
+            await db.execute("BEGIN IMMEDIATE")
+            try:
+                if method == "card" and amount_toman is not None:
+                    amount_toman = await self._unique_card_amount(
+                        int(amount_toman), now, db=db
+                    )
+                if method == "crypto" and amount_usdt is not None:
+                    amount_usdt, usdt_units = await self._unique_crypto_amount(
+                        float(amount_usdt), now, db=db
+                    )
+                elif amount_usdt is not None:
+                    usdt_units = int(round(float(amount_usdt) * 1_000_000))
+                await db.execute(
+                    "INSERT INTO orders (order_id, user_id, chat_id, package, credits, method, "
+                    "amount_toman, amount_usdt, usdt_units, status, provider, meta, created_at, "
+                    "updated_at, expires_at) VALUES (?,?,?,?,?,?,?,?,?, 'pending', ?, ?, ?, ?, ?)",
+                    (
+                        order_id,
+                        int(user_id),
+                        int(chat_id) if chat_id is not None else None,
+                        package,
+                        int(credits),
+                        method,
+                        int(amount_toman) if amount_toman is not None else None,
+                        amount_usdt,
+                        usdt_units,
+                        provider,
+                        json.dumps(meta or {}, ensure_ascii=False),
+                        now,
+                        now,
+                        expires_at,
+                    ),
+                )
+                await db.commit()
+            except Exception:
+                await db.rollback()
+                raise
         finally:
             await db.close()
         order = await self.get(order_id)
         assert order is not None
         return order
 
-    async def _recent_used_amounts(self, method: str, column: str, now: float) -> set[int]:
-        db = await self._connect()
+    async def _recent_used_amounts(
+        self, method: str, column: str, now: float, db: aiosqlite.Connection | None = None
+    ) -> set[int]:
+        own = db is None
+        conn = db if db is not None else await self._connect()
         try:
-            async with db.execute(
+            async with conn.execute(
                 f"SELECT {column} FROM orders WHERE method=? AND status != 'canceled' "
                 "AND created_at >= ? AND " + column + " IS NOT NULL",
                 (method, now - CARD_AMOUNT_TTL_SECONDS),
             ) as cur:
                 rows = await cur.fetchall()
         finally:
-            await db.close()
+            if own:
+                await conn.close()
         return {int(row[0]) for row in rows if row[0] is not None}
 
-    async def _unique_card_amount(self, base_toman: int, now: float) -> int:
-        used = await self._recent_used_amounts("card", "amount_toman", now)
+    async def _unique_card_amount(
+        self, base_toman: int, now: float, db: aiosqlite.Connection | None = None
+    ) -> int:
+        used = await self._recent_used_amounts("card", "amount_toman", now, db=db)
         for _ in range(120):
             candidate = base_toman + 100 + secrets.randbelow(900)
             if candidate not in used:
@@ -219,8 +237,10 @@ class PaymentStore:
             candidate += 1
         return candidate
 
-    async def _unique_crypto_amount(self, base_usdt: float, now: float) -> tuple[float, int]:
-        used = await self._recent_used_amounts("crypto", "usdt_units", now)
+    async def _unique_crypto_amount(
+        self, base_usdt: float, now: float, db: aiosqlite.Connection | None = None
+    ) -> tuple[float, int]:
+        used = await self._recent_used_amounts("crypto", "usdt_units", now, db=db)
         base_units = int(round(base_usdt * 1_000_000))
         for _ in range(120):
             units = base_units + (1 + secrets.randbelow(99)) * 1000
@@ -251,19 +271,24 @@ class PaymentStore:
             await db.close()
         return dict(row) if row else None
 
-    async def update_order(self, order_id: str, **fields) -> None:
+    async def update_order(self, order_id: str, **fields) -> bool:
         clean = {k: v for k, v in fields.items() if k in _UPDATABLE_FIELDS}
         if not clean:
-            return
+            return False
         if isinstance(clean.get("meta"), dict):
             clean["meta"] = json.dumps(clean["meta"], ensure_ascii=False)
         clean["updated_at"] = time.time()
         assignments = ", ".join(f"{key}=?" for key in clean)
         values = list(clean.values()) + [order_id]
+        where = "order_id=?"
+        if "status" in clean:
+            # وضعیت سفارش پرداخت‌شده/لغوشده هرگز نباید با به‌روزرسانی معمولی برگردد.
+            where += " AND status NOT IN ('paid', 'canceled')"
         db = await self._connect()
         try:
-            await db.execute(f"UPDATE orders SET {assignments} WHERE order_id=?", values)
+            cur = await db.execute(f"UPDATE orders SET {assignments} WHERE {where}", values)
             await db.commit()
+            return cur.rowcount == 1
         finally:
             await db.close()
 
@@ -398,8 +423,13 @@ class PaymentStore:
             )
             params.extend([like] * 6)
             if text.lstrip("-").isdigit():
-                conditions[-1] = "(" + conditions[-1] + " OR user_id = ?)"
-                params.append(int(text))
+                try:
+                    numeric_id = int(text)
+                except ValueError:
+                    numeric_id = None
+                if numeric_id is not None:
+                    conditions[-1] = "(" + conditions[-1] + " OR user_id = ?)"
+                    params.append(numeric_id)
         if status:
             conditions.append("status = ?")
             params.append(status)
@@ -581,6 +611,47 @@ class PaymentStore:
         finally:
             await db.close()
 
+    async def release_message(self, source: str, dedupe_key: str) -> None:
+        """Release a claimed dedupe key so a failed attempt can be retried."""
+        db = await self._connect()
+        try:
+            await db.execute(
+                "DELETE FROM seen_messages WHERE source=? AND dedupe_key=? "
+                "AND matched_order IS NULL",
+                (source, dedupe_key),
+            )
+            await db.commit()
+        finally:
+            await db.close()
+
+    async def prune_seen_messages(self, max_age_seconds: int = 35 * 86400) -> int:
+        cutoff = time.time() - max(0, int(max_age_seconds))
+        db = await self._connect()
+        try:
+            cur = await db.execute(
+                "DELETE FROM seen_messages WHERE received_at < ?", (cutoff,)
+            )
+            await db.commit()
+            return int(cur.rowcount or 0)
+        finally:
+            await db.close()
+
+    async def paid_summary(self, user_id: int) -> tuple[int, int]:
+        """(paid_count, paid_total_toman) for one user via SQL aggregate."""
+        db = await self._connect()
+        try:
+            async with db.execute(
+                "SELECT COUNT(*), COALESCE(SUM(amount_toman), 0) FROM orders "
+                "WHERE user_id=? AND status='paid'",
+                (int(user_id),),
+            ) as cur:
+                row = await cur.fetchone()
+        finally:
+            await db.close()
+        if not row:
+            return 0, 0
+        return int(row[0] or 0), int(row[1] or 0)
+
 
 # ---------------------------------------------------------------- amounts & parsers
 
@@ -717,7 +788,13 @@ async def _http_post_json(url: str, payload: dict, headers: dict | None = None) 
     async with httpx.AsyncClient(timeout=12.0, headers=merged) as client:
         response = await client.post(url, json=payload)
         response.raise_for_status()
-        return response.json()
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise OnlineGatewayError("پاسخ نامعتبر از درگاه پرداخت دریافت شد.") from exc
+        if not isinstance(data, dict):
+            raise OnlineGatewayError("پاسخ نامعتبر از درگاه پرداخت دریافت شد.")
+        return data
 
 
 async def _http_get_json(
@@ -773,8 +850,15 @@ class OnlineGateway:
                     message = str(error.get("message") or "")
                 raise OnlineGatewayError(message or "درخواست درگاه زرین‌پال ناموفق بود.")
             code = info.get("code")
-            if code is not None and int(code) != 100:
-                raise OnlineGatewayError(str(info.get("message") or "درخواست درگاه زرین‌پال ناموفق بود."))
+            if code is not None:
+                try:
+                    code_int = int(code)
+                except (TypeError, ValueError):
+                    code_int = -1
+                if code_int != 100:
+                    raise OnlineGatewayError(
+                        str(info.get("message") or "درخواست درگاه زرین‌پال ناموفق بود.")
+                    )
             authority = str(info["authority"])
             return f"{self.base_url}/pg/StartPay/{authority}", authority
 
@@ -787,7 +871,11 @@ class OnlineGateway:
                 "description": description,
             }
             data = await _http_post_json(f"{self.base_url}/v1/request", payload)
-            if int(data.get("result", -1)) != 100 or not data.get("trackId"):
+            try:
+                result = int(data.get("result", -1))
+            except (TypeError, ValueError):
+                result = -1
+            if result != 100 or not data.get("trackId"):
                 raise OnlineGatewayError(str(data.get("message") or "درخواست درگاه زیبال ناموفق بود."))
             track_id = str(data["trackId"])
             return f"{self.base_url}/start/{track_id}", track_id
@@ -905,6 +993,10 @@ async def expire_pending_orders(deps) -> int:
             await growth.release_expired_reservations()
         except Exception as exc:
             logger.warning("promo reservation expiry sweep failed: %s", exc)
+    try:
+        await store.prune_seen_messages()
+    except Exception as exc:
+        logger.warning("seen_messages prune failed: %s", exc)
     return expired
 
 
@@ -917,23 +1009,30 @@ async def settle_order(
     tx_hash: str | None = None,
     growth=None,
 ) -> dict:
-    """Idempotently credit an order and mark it paid."""
+    """Idempotently mark an open order paid and credit its package exactly once.
+
+    Order row is marked paid first (atomic compare-and-set), then credits are granted
+    idempotently by ``order:<id>`` reason. If the process crashes between the two, the
+    next settle attempt heals the credit via the already-paid branch and never credits twice.
+    """
     order_id = order["order_id"]
     user_id = int(order["user_id"])
     if credits is None:
         return {"ok": False, "credited": False, "balance": 0, "message": "سامانهٔ اعتبار آماده نیست."}
+    reason = f"order:{order_id}"
     fresh = await store.get(order_id) or order
-    if fresh.get("status") == "paid":
-        balance = await credits.balance(user_id)
+    status = fresh.get("status")
+    if status == "paid":
+        balance, healed = await credits.add_payment_once(user_id, int(fresh["credits"]), reason)
         await confirm_order_promo(growth, fresh)
         return {
             "ok": True,
-            "credited": False,
+            "credited": bool(healed),
             "already": True,
             "balance": balance,
-            "order": fresh,
+            "order": await store.get(order_id) or fresh,
         }
-    if fresh.get("status") == "canceled":
+    if status == "canceled":
         balance = await credits.balance(user_id)
         return {
             "ok": False,
@@ -942,16 +1041,36 @@ async def settle_order(
             "message": "این سفارش لغو شده است.",
             "order": fresh,
         }
-    balance, credited = await credits.add_payment_once(
-        user_id, int(fresh["credits"]), f"order:{order_id}"
-    )
     paid_now = await store.mark_paid(order_id, ref_code=ref_code, tx_hash=tx_hash)
-    await confirm_order_promo(growth, fresh)
     updated = await store.get(order_id) or fresh
+    if not paid_now:
+        if updated.get("status") == "paid":
+            # مسابقهٔ هم‌زمان یا تلاش تکراری: اعتبار را idempotent تضمین/ترمیم کن
+            balance, healed = await credits.add_payment_once(
+                user_id, int(updated["credits"]), reason
+            )
+            await confirm_order_promo(growth, updated)
+            return {
+                "ok": True,
+                "credited": bool(healed),
+                "already": True,
+                "balance": balance,
+                "order": await store.get(order_id) or updated,
+            }
+        balance = await credits.balance(user_id)
+        return {
+            "ok": False,
+            "credited": False,
+            "balance": balance,
+            "message": "این سفارش لغو شده است.",
+            "order": updated,
+        }
+    balance, credited = await credits.add_payment_once(user_id, int(updated["credits"]), reason)
+    await confirm_order_promo(growth, updated)
     return {
         "ok": True,
         "credited": bool(credited),
-        "already": not paid_now and not credited,
+        "already": False,
         "balance": balance,
         "order": updated,
     }
@@ -980,15 +1099,19 @@ async def verify_online_order(deps, order: dict) -> dict:
         return {"ok": False, "message": "سامانهٔ پرداخت آماده نیست."}
     fresh = await store.get(order["order_id"]) or order
     if fresh.get("status") == "paid":
-        balance = (
-            await deps.credits.balance(int(fresh["user_id"])) if deps.credits is not None else 0
-        )
+        balance = 0
+        healed = False
+        if deps.credits is not None:
+            balance, healed = await deps.credits.add_payment_once(
+                int(fresh["user_id"]), int(fresh.get("credits") or 0), f"order:{fresh['order_id']}"
+            )
+        await confirm_order_promo(getattr(deps, "growth", None), fresh)
         return {
             "ok": True,
             "already": True,
-            "credited": False,
+            "credited": bool(healed),
             "balance": balance,
-            "order": fresh,
+            "order": await store.get(fresh["order_id"]) or fresh,
         }
     if fresh.get("status") == "canceled":
         return {"ok": False, "message": "این سفارش لغو شده است.", "order": fresh}
@@ -1048,19 +1171,27 @@ async def handle_online_callback(deps, params: dict) -> dict:
     if order is None:
         return {"ok": False, "message": "سفارش پرداخت پیدا نشد."}
 
+    if order.get("status") == "paid":
+        # سفارش قبلاً پرداخت شده؛ کال‌بک تکراری/ناموفق نباید آن را «لغو شده» نشان دهد.
+        return await verify_online_order(deps, order)
     provider = (order.get("provider") or (getattr(deps.settings.payments, "online_provider", "") or "")).lower()
+    failed = False
     if provider == "zarinpal":
         status = _param(params, "Status", "status").strip().upper()
-        if status and status != "OK":
-            await store.set_status(order["order_id"], "failed")
-            await release_order_promo(getattr(deps, "growth", None), order["order_id"])
-            return {"ok": False, "order": order, "message": "پرداخت در درگاه لغو شد."}
+        failed = bool(status and status != "OK")
     elif provider == "zibal":
         success = _param(params, "success", "status").strip()
-        if success in ("0", "false", "False", "NOK"):
-            await store.set_status(order["order_id"], "failed")
-            await release_order_promo(getattr(deps, "growth", None), order["order_id"])
-            return {"ok": False, "order": order, "message": "پرداخت در درگاه لغو شد."}
+        failed = success in ("0", "false", "False", "NOK")
+    if failed:
+        changed = await store.set_status(order["order_id"], "failed")
+        if not changed:
+            # ممکن است هم‌زمان پرداخت تأیید شده باشد؛ هرگز سفارش پرداخت‌شده را ناموفق/آزادشده اعلام نکن.
+            fresh = await store.get(order["order_id"]) or order
+            if fresh.get("status") == "paid":
+                return await verify_online_order(deps, fresh)
+            return {"ok": False, "order": fresh, "message": "پرداخت در درگاه لغو شد."}
+        await release_order_promo(getattr(deps, "growth", None), order["order_id"])
+        return {"ok": False, "order": order, "message": "پرداخت در درگاه لغو شد."}
 
     return await verify_online_order(deps, order)
 
@@ -1090,26 +1221,40 @@ async def process_card_sms(
     claimed = await store.claim_message(source, key, raw_text)
     if not claimed:
         return {"ok": True, "duplicate": True}
-    order = await store.find_card_order(info["amount_toman"])
-    if order is None:
-        logger.info(
-            "card sms unmatched amount=%s tracking=%s",
-            info["amount_toman"],
-            info.get("tracking") or "-",
+    try:
+        order = await store.find_card_order(info["amount_toman"])
+        if order is None:
+            await store.release_message(source, key)
+            logger.info(
+                "card sms unmatched amount=%s tracking=%s",
+                info["amount_toman"],
+                info.get("tracking") or "-",
+            )
+            return {
+                "ok": True,
+                "matched": False,
+                "amount_toman": info["amount_toman"],
+            }
+        result = await settle_order(
+            store,
+            getattr(deps, "credits", None),
+            order,
+            ref_code=info.get("tracking") or None,
+            growth=getattr(deps, "growth", None),
         )
-        return {
-            "ok": True,
-            "matched": False,
-            "amount_toman": info["amount_toman"],
-        }
-    result = await settle_order(
-        store,
-        getattr(deps, "credits", None),
-        order,
-        ref_code=info.get("tracking") or None,
-        growth=getattr(deps, "growth", None),
-    )
-    await store.set_message_order(source, key, order["order_id"])
+        if not result.get("ok"):
+            await store.release_message(source, key)
+            return {
+                "ok": False,
+                "matched": False,
+                "order_id": order["order_id"],
+                "reason": "order_not_payable",
+                "balance": result.get("balance", 0),
+            }
+        await store.set_message_order(source, key, order["order_id"])
+    except Exception:
+        await store.release_message(source, key)
+        raise
     if result.get("credited"):
         await notify_order_paid(bot, order, result)
     return {
@@ -1270,6 +1415,8 @@ async def poll_card_imap(deps, bot) -> list[dict]:
             results.append(result)
             continue  # پیام را Seen نمی‌کنیم تا در دور بعد دوباره تلاش شود
         results.append(result)
+        if result.get("ok") is False and result.get("reason") in ("error", "store_unavailable"):
+            continue  # خطای موقت؛ پیام را Seen نمی‌کنیم تا در دور بعد دوباره تلاش شود
         if msg.get("id"):
             seen_ids.append(str(msg["id"]))
     if seen_ids:
@@ -1289,36 +1436,59 @@ async def fetch_trc20_transfers(
     min_timestamp_ms: int = 0,
     limit: int = 50,
 ) -> list[dict]:
+    """Fetch incoming USDT-TRC20 transfers, following TronGrid fingerprints up to 20 pages."""
     url = TRONGRID_TRC20_URL.format(address=address)
-    params = {
+    params: dict[str, str] = {
         "only_to": "true",
         "limit": str(limit),
         "contract_address": TRC20_USDT_CONTRACT,
         "min_timestamp": str(max(0, int(min_timestamp_ms))),
     }
     headers = {"TRON-PRO-API-KEY": api_key} if api_key else {}
-    data = await _http_get_json(url, params=params, headers=headers)
-    items = data.get("data") if isinstance(data, dict) else data
     transfers: list[dict] = []
-    for item in items or []:
-        if not isinstance(item, dict):
-            continue
-        token_info = item.get("token_info") or {}
-        try:
-            value = int(str(item.get("value") or "0"))
-        except (TypeError, ValueError):
-            continue
-        transfers.append(
-            {
-                "tx_id": str(item.get("transaction_id") or ""),
-                "from": str(item.get("from") or ""),
-                "to": str(item.get("to") or ""),
-                "value": value,
-                "token": str(token_info.get("address") or ""),
-                "decimals": int(token_info.get("decimals") or 6),
-                "timestamp": int(item.get("block_timestamp") or 0),
-            }
-        )
+    seen_fingerprints: set[str] = set()
+    for _ in range(20):
+        data = await _http_get_json(url, params=params, headers=headers)
+        if isinstance(data, dict):
+            items = data.get("data")
+            meta = data.get("meta") or {}
+        else:
+            items = data
+            meta = {}
+        for item in items or []:
+            if not isinstance(item, dict):
+                continue
+            token_info = item.get("token_info")
+            if not isinstance(token_info, dict):
+                token_info = {}
+            try:
+                value = int(str(item.get("value") or "0"))
+            except (TypeError, ValueError):
+                continue
+            try:
+                decimals = int(token_info.get("decimals") or 6)
+            except (TypeError, ValueError):
+                decimals = 6
+            try:
+                timestamp = int(item.get("block_timestamp") or 0)
+            except (TypeError, ValueError):
+                timestamp = 0
+            transfers.append(
+                {
+                    "tx_id": str(item.get("transaction_id") or ""),
+                    "from": str(item.get("from") or ""),
+                    "to": str(item.get("to") or ""),
+                    "value": value,
+                    "token": str(token_info.get("address") or ""),
+                    "decimals": decimals,
+                    "timestamp": timestamp,
+                }
+            )
+        fingerprint = str(meta.get("fingerprint") or "") if isinstance(meta, dict) else ""
+        if not fingerprint or fingerprint in seen_fingerprints or not items:
+            break
+        seen_fingerprints.add(fingerprint)
+        params = {**params, "fingerprint": fingerprint}
     return transfers
 
 
@@ -1338,14 +1508,19 @@ async def poll_crypto(deps, bot) -> list[dict]:
     except Exception as exc:
         logger.warning("crypto poll failed: %s", exc)
         return []
+    expected_address = str(p.crypto_trc20_address or "")
     results: list[dict] = []
     for tx in sorted(transfers, key=lambda item: item.get("timestamp", 0)):
-        if tx.get("to") and tx["to"] != p.crypto_trc20_address:
+        # تطابق دقیق مقصد و قرارداد؛ فیلد خالی هرگز نباید به‌عنوان منطبق پذیرفته شود.
+        if str(tx.get("to") or "") != expected_address:
             continue
-        if tx.get("token") and tx["token"] != TRC20_USDT_CONTRACT:
+        if str(tx.get("token") or "") != TRC20_USDT_CONTRACT:
+            continue
+        try:
+            value = int(tx.get("value") or 0)
+        except (TypeError, ValueError):
             continue
         tx_id = str(tx.get("tx_id") or "")
-        value = int(tx.get("value") or 0)
         if not tx_id or value <= 0:
             continue
         key = f"{tx_id}:{value}"
@@ -1354,19 +1529,35 @@ async def poll_crypto(deps, bot) -> list[dict]:
         )
         if not claimed:
             continue
-        order = await store.find_crypto_order(value)
-        if order is None:
-            results.append({"ok": True, "matched": False, "tx_id": tx_id, "value": value})
+        try:
+            order = await store.find_crypto_order(value)
+            if order is None:
+                await store.release_message("crypto", key)
+                results.append({"ok": True, "matched": False, "tx_id": tx_id, "value": value})
+                continue
+            settle = await settle_order(
+                store,
+                getattr(deps, "credits", None),
+                order,
+                ref_code=tx_id,
+                tx_hash=tx_id,
+                growth=getattr(deps, "growth", None),
+            )
+            if not settle.get("ok"):
+                await store.release_message("crypto", key)
+                results.append(
+                    {"ok": False, "matched": False, "tx_id": tx_id, "reason": "order_not_payable"}
+                )
+                continue
+            await store.set_message_order("crypto", key, order["order_id"])
+        except Exception as exc:
+            logger.warning("crypto tx processing failed for %s: %s", tx_id, exc)
+            try:
+                await store.release_message("crypto", key)
+            except Exception:
+                pass
+            results.append({"ok": False, "matched": False, "tx_id": tx_id, "reason": "error"})
             continue
-        settle = await settle_order(
-            store,
-            getattr(deps, "credits", None),
-            order,
-            ref_code=tx_id,
-            tx_hash=tx_id,
-            growth=getattr(deps, "growth", None),
-        )
-        await store.set_message_order("crypto", key, order["order_id"])
         if settle.get("credited"):
             await notify_order_paid(bot, order, settle)
         results.append(

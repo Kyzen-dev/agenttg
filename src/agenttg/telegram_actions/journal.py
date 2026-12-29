@@ -30,7 +30,7 @@ class MessageJournal:
 
     async def setup(self) -> None:
         Path(self._db).parent.mkdir(parents=True, exist_ok=True)
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             await db.execute("PRAGMA journal_mode=WAL")
             await db.execute("PRAGMA busy_timeout=10000")
             await db.executescript(_SCHEMA)
@@ -49,7 +49,7 @@ class MessageJournal:
         self, chat_id: int, message_id: int, user_name: str, text: str,
         ts: float | None = None, user_id: int = 0, kind: str = "text", meta: str = "",
     ) -> None:
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             await db.execute(
                 "INSERT OR REPLACE INTO messages (chat_id, message_id, user_name, text, ts, user_id, kind, meta) "
                 "VALUES (?,?,?,?,?,?,?,?)",
@@ -58,7 +58,7 @@ class MessageJournal:
             await db.commit()
 
     async def get_message(self, chat_id: int, message_id: int) -> dict | None:
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             async with db.execute(
                 "SELECT message_id, user_name, text, ts, user_id, kind, meta FROM messages "
                 "WHERE chat_id=? AND message_id=?",
@@ -75,7 +75,7 @@ class MessageJournal:
     async def recent_media(self, chat_id: int, limit: int = 10, hours: int = 168) -> list[dict]:
         since = time.time() - hours * 3600
         placeholders = ",".join("?" for _ in _MEDIA_KINDS)
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             async with db.execute(
                 f"SELECT message_id, user_name, kind, meta, ts, text FROM messages "
                 f"WHERE chat_id=? AND ts>=? AND kind IN ({placeholders}) ORDER BY ts DESC LIMIT ?",
@@ -89,7 +89,7 @@ class MessageJournal:
 
     async def search_users(self, chat_id: int, query: str, limit: int = 10) -> list[dict]:
         pattern = f"%{query.strip()}%"
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             async with db.execute(
                 "SELECT user_id, user_name, COUNT(*) AS n FROM messages "
                 "WHERE chat_id=? AND user_id!=0 AND user_name LIKE ? "
@@ -101,14 +101,14 @@ class MessageJournal:
 
     async def delete_user_messages(self, user_id: int) -> int:
         """حذف پیام‌های ژورنال‌شدهٔ یک کاربر در گروه‌ها (برای حذف حساب/داده)."""
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             cur = await db.execute("DELETE FROM messages WHERE user_id=?", (int(user_id),))
             await db.commit()
             return int(cur.rowcount or 0)
 
     async def prune(self, days: int = 30) -> int:
         cutoff = time.time() - days * 86400
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             cur = await db.execute("DELETE FROM messages WHERE ts < ?", (cutoff,))
             await db.commit()
             return cur.rowcount
@@ -122,7 +122,7 @@ class MessageJournal:
             params.append(f"%{query}%")
         sql += " ORDER BY ts DESC LIMIT ?"
         params.append(limit)
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             async with db.execute(sql, params) as cur:
                 rows = await cur.fetchall()
         return [
@@ -136,7 +136,7 @@ class MessageJournal:
     async def stats(self, chat_id: int, days: int = 7) -> dict:
         """آمار بازه‌ای گروه: کل پیام‌ها، شرکت‌کنندگان، فعال‌ترین‌ها و شمارش رسانه‌ها."""
         since = time.time() - days * 86400
-        async with aiosqlite.connect(self._db) as db:
+        async with aiosqlite.connect(self._db, timeout=10) as db:
             async with db.execute(
                 "SELECT user_name, COUNT(*) FROM messages WHERE chat_id=? AND ts>=? "
                 "GROUP BY user_name ORDER BY COUNT(*) DESC",

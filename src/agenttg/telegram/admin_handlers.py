@@ -38,6 +38,7 @@ from agenttg.telegram_actions.audit import AuditLog
 from agenttg.telegram_actions.server import actions_db_path
 
 logger = logging.getLogger(__name__)
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 DENIED_OWNER_TEXT = "⛔ این عملیات فقط برای مالک ربات است."
 DENIED_STAFF_TEXT = "⛔ فقط ادمین یا پشتیبان ربات می‌توانند از پنل مدیریت استفاده کنند."
@@ -697,20 +698,20 @@ async def _send_segmented(
     text = f"📣 پیام مدیریت:\n\n{body[:3500]}"
     sent = failed = 0
     for uid in recipients:
-        for attempt in (1, 2):
+        for attempt in range(1, 5):
             try:
                 await bot.send_message(uid, text)
                 sent += 1
                 break
             except RetryAfter as exc:
-                if attempt == 1:
+                if attempt < 4:
                     delay = exc.retry_after
                     delay = (
                         delay.total_seconds()
                         if hasattr(delay, "total_seconds")
                         else float(delay)
                     )
-                    await asyncio.sleep(delay)
+                    await asyncio.sleep(min(max(float(delay), 0.5), 120.0))
                     continue
                 failed += 1
             except Exception:
@@ -959,8 +960,16 @@ async def _search_results_page(
     return _clip("\n".join(lines), 3800), InlineKeyboardMarkup(rows)
 
 
+def _runtime_root() -> Path:
+    """ریشهٔ اجرای فعلی؛ سازگار با اجرا از هر cwd و تست‌های chdir موقت."""
+    cwd = Path.cwd()
+    if (cwd / "logs").exists():
+        return cwd
+    return PROJECT_ROOT
+
+
 def _watchdog_fresh(max_age: float = 180.0) -> bool:
-    hb = Path("logs") / "watchdog.heartbeat"
+    hb = _runtime_root() / "logs" / "watchdog.heartbeat"
     try:
         return hb.exists() and (time.time() - hb.stat().st_mtime) <= max_age
     except OSError:
@@ -968,7 +977,7 @@ def _watchdog_fresh(max_age: float = 180.0) -> bool:
 
 
 def _read_log_tail(max_lines: int = 15, clip: int = 200) -> str | None:
-    path = Path("logs") / "agenttg.log"
+    path = _runtime_root() / "logs" / "agenttg.log"
     try:
         if not path.exists():
             return None
@@ -1023,9 +1032,11 @@ async def _sys_action(
             return "📜 فایل لاگ پیدا نشد یا هنوز ساخته نشده است.", _sys_back_keyboard()
         return "📜 آخرین خطوط لاگ:\n\n" + tail, _sys_back_keyboard()
     if sub == "backup":
-        data_dir = Path(deps.settings.db.sqlite_path).parent
+        root = _runtime_root()
+        raw_data_dir = Path(deps.settings.db.sqlite_path).parent
+        data_dir = raw_data_dir if raw_data_dir.is_absolute() else root / raw_data_dir
         try:
-            out = await asyncio.to_thread(run_backup, Path("."), data_dir)
+            out = await asyncio.to_thread(run_backup, root, data_dir)
         except Exception as exc:
             logger.warning("manual backup failed: %s", exc)
             out = None
@@ -1080,7 +1091,7 @@ async def _sys_action(
                 _sys_back_keyboard(),
             )
         try:
-            logs_dir = Path("logs")
+            logs_dir = _runtime_root() / "logs"
             logs_dir.mkdir(parents=True, exist_ok=True)
             (logs_dir / "control.request").write_text(target, encoding="utf-8")
         except OSError as exc:

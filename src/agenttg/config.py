@@ -118,14 +118,14 @@ class ToolSettings(BaseModel):
 
 
 class TelegramActionsSettings(BaseModel):
-    rate_limit_per_minute: int = 30
+    rate_limit_per_minute: int = Field(default=30, ge=1, le=1000)
     enabled: bool = True
 
 
 class WebappSettings(BaseModel):
     enabled: bool = False
     host: str = "127.0.0.1"
-    port: int = 8766
+    port: int = Field(default=8766, ge=1, le=65535)
     public_url: str = "http://127.0.0.1:8766"
     dev_tunnel: str | None = None
 
@@ -143,28 +143,28 @@ class PaymentsSettings(BaseModel):
     card_bank: str | None = None
     card_webhook_secret: str | None = None
     imap_host: str | None = None
-    imap_port: int = 993
+    imap_port: int = Field(default=993, ge=1, le=65535)
     imap_ssl: bool = True
     imap_user: str | None = None
     imap_password: str | None = None
     imap_mailbox: str = "INBOX"
     imap_search: str = "UNSEEN"
     imap_sender_filter: str | None = None
-    imap_poll_interval: int = 10
-    card_order_ttl_minutes: int = 30
+    imap_poll_interval: int = Field(default=10, ge=3, le=300)
+    card_order_ttl_minutes: int = Field(default=30, ge=1, le=1440)
 
     # درگاه آنلاین (زرین‌پال یا زیبال)
     online_provider: Literal["zarinpal", "zibal"] | None = None
     online_merchant_id: str | None = None
     online_callback_url: str | None = None
     online_sandbox: bool = False
-    online_order_ttl_minutes: int = 30
+    online_order_ttl_minutes: int = Field(default=30, ge=1, le=1440)
 
     # رمزارز USDT-TRC20 با پایش مستقیم تراکنش‌های آدرس
     crypto_trc20_address: str | None = None
     crypto_api_key: str | None = None
-    crypto_poll_interval: int = 15
-    crypto_order_ttl_minutes: int = 60
+    crypto_poll_interval: int = Field(default=15, ge=5, le=300)
+    crypto_order_ttl_minutes: int = Field(default=60, ge=1, le=1440)
 
     support_username: str | None = None
 

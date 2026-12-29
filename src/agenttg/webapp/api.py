@@ -38,7 +38,7 @@ async def _count_conversations(db_path: Path) -> int:
     try:
         if not db_path.exists():
             return 0
-        async with aiosqlite.connect(f"file:{db_path}?mode=ro", uri=True) as db:
+        async with aiosqlite.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10) as db:
             async with db.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name='checkpoints'"
             ) as cur:
@@ -379,9 +379,12 @@ def create_webapp(deps: Deps) -> FastAPI:
         }
 
     @app.get("/api/webapp/admin/logs")
-    async def admin_logs(source: str = "agenttg", lines: int = 80, user: dict = Depends(current_user)):
+    async def admin_logs(source: str = "agenttg", lines: str = "80", user: dict = Depends(current_user)):
         _require_admin(user)
-        count = max(10, min(int(lines), 200))
+        try:
+            count = max(10, min(int(lines), 200))
+        except (TypeError, ValueError):
+            count = 80
         logs = ROOT / "logs"
         if source == "watchdog":
             path = logs / "watchdog.log"
@@ -450,6 +453,8 @@ def create_webapp(deps: Deps) -> FastAPI:
             amount = int(payload.get("amount"))
         except (TypeError, ValueError) as exc:
             raise HTTPException(status_code=400, detail="شناسه و مقدار باید عددی باشند") from exc
+        if target <= 0:
+            raise HTTPException(status_code=400, detail="شناسهٔ کاربر نامعتبر است")
         if amount <= 0 or amount > 10000:
             raise HTTPException(status_code=400, detail="مقدار اعتبار باید بین ۱ تا ۱۰۰۰۰ باشد")
         if deps.credits is None:

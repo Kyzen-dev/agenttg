@@ -130,6 +130,29 @@ async def test_finish_falls_back_to_plain_on_parse_error(clock):
     assert bot.edits[-1] == "**متن** نامعتبر"
 
 
+async def test_finish_continuation_send_falls_back_to_plain_on_parse_error(clock):
+    class Bot(FakeBot):
+        def __init__(self):
+            super().__init__()
+            self.failed_once = False
+
+        async def send_message(self, chat_id, text, reply_markup=None, **kw):
+            if kw.get("parse_mode") == "HTML" and not self.failed_once:
+                self.failed_once = True
+                raise BadRequest("Can't parse entities")
+            self.parse_modes.append(kw.get("parse_mode"))
+            self.sent.append(text)
+            return FakeMessage(len(self.sent))
+
+    bot = Bot()
+    s = ResponseStreamer(bot, 1)
+    await s.start()
+    msgs = await s.finish("الف " * 2500)
+    assert len(msgs) >= 2
+    assert bot.failed_once is True
+    assert None in bot.parse_modes
+
+
 async def test_finish_empty_text_sends_placeholder(clock):
     bot = FakeBot()
     s = ResponseStreamer(bot, 1)

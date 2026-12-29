@@ -28,6 +28,9 @@ from agenttg.usage import UsageStore
 from agenttg.user_settings import UserSettingsStore
 from agenttg.voice.assets import VoiceAssetStore
 
+logger = logging.getLogger(__name__)
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
 
 async def build_deps(settings: Settings) -> Deps:
     path = Path(settings.db.sqlite_path)
@@ -38,6 +41,14 @@ async def build_deps(settings: Settings) -> Deps:
     store_cm = AsyncSqliteStore.from_conn_string(str(path))
     store = await store_cm.__aenter__()
     await store.setup()
+    # connections of LangGraph stores کوتاه‌مدت پیش‌فرض ۵ثانیه‌اند؛ برای بار هم‌زمان بالا بافر بده
+    for conn_owner in (checkpointer, store):
+        conn = getattr(conn_owner, "conn", None)
+        if conn is not None:
+            try:
+                await conn.execute("PRAGMA busy_timeout=10000")
+            except Exception as exc:
+                logger.warning("setting busy_timeout failed: %s", exc)
     graph = await build_graph(settings, checkpointer, store)
     vision_graph = None
     if settings.models.vision_model and settings.models.vision_model != settings.models.main:
@@ -95,7 +106,7 @@ async def build_deps(settings: Settings) -> Deps:
 
 
 def _setup_logging() -> None:
-    log_dir = Path("logs")
+    log_dir = PROJECT_ROOT / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
     formatter = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
     file_handler = RotatingFileHandler(
@@ -110,7 +121,7 @@ def _setup_logging() -> None:
 
 
 async def _heartbeat() -> None:
-    path = Path("logs/bot.heartbeat")
+    path = PROJECT_ROOT / "logs" / "bot.heartbeat"
     while True:
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -118,6 +129,25 @@ async def _heartbeat() -> None:
         except OSError:
             pass
         await asyncio.sleep(15)
+
+
+async def _maintenance_loop(deps: Deps) -> None:
+    """Periodic data pruning so the SQLite databases stay bounded for long uptimes."""
+    while True:
+        await asyncio.sleep(6 * 3600)
+        try:
+            usage_store = getattr(deps, "usage_store", None)
+            if usage_store is not None:
+                await usage_store.prune()
+            if getattr(deps, "reminders", None) is not None:
+                await deps.reminders.prune()
+            payments = getattr(deps, "payments", None)
+            if payments is not None and hasattr(payments, "prune_seen_messages"):
+                await payments.prune_seen_messages()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("maintenance prune failed: %s", exc)
 
 
 def _ensure_proxy_env() -> None:
@@ -141,51 +171,93 @@ def _ensure_proxy_env() -> None:
     os.environ.setdefault("HTTPS_PROXY", proxy)
 
 
+async def _close_resources(deps: Deps) -> None:
+    for resource in reversed(list(getattr(deps, "resources", []) or [])):
+        try:
+            await resource.__aexit__(None, None, None)
+        except Exception as exc:
+            logger.warning("resource cleanup failed: %s", exc)
+
+
 async def _amain() -> None:
     _setup_logging()
     _ensure_proxy_env()
-    Path("logs/bot.heartbeat").write_text(str(int(time.time())), encoding="utf-8")
+    heartbeat_path = PROJECT_ROOT / "logs" / "bot.heartbeat"
+    heartbeat_path.parent.mkdir(parents=True, exist_ok=True)
+    heartbeat_path.write_text(str(int(time.time())), encoding="utf-8")
     heartbeat_task = asyncio.create_task(_heartbeat())
-    load_env_file()
-    settings = load_settings(Path(os.environ.get("AGENTTG_CONFIG", "config.yaml")))
-    deps = await build_deps(settings)
-    if deps.reminders is not None:
-        await deps.reminders.prune()
-    app = build_application(settings, deps)
+    tasks: list[asyncio.Task] = []
+    deps: Deps | None = None
+    try:
+        load_env_file()
+        settings = load_settings(Path(os.environ.get("AGENTTG_CONFIG", "config.yaml")))
+        deps = await build_deps(settings)
+        if deps.reminders is not None:
+            await deps.reminders.prune()
+        app = build_application(settings, deps)
 
-    webapp_server = None
-    if settings.webapp.enabled:
-        import uvicorn
+        webapp_server = None
+        if settings.webapp.enabled:
+            import uvicorn
 
-        from agenttg.webapp.api import create_webapp
+            from agenttg.webapp.api import create_webapp
 
-        webapp_server = uvicorn.Server(
-            uvicorn.Config(
-                create_webapp(deps),
-                host=settings.webapp.host,
-                port=settings.webapp.port,
-                log_level="warning",
+            webapp_server = uvicorn.Server(
+                uvicorn.Config(
+                    create_webapp(deps),
+                    host=settings.webapp.host,
+                    port=settings.webapp.port,
+                    log_level="warning",
+                )
             )
-        )
-
-    async with app:
-        await app.start()
-        await initialize_runtime(app)
-        await app.updater.start_polling(drop_pending_updates=True)
-        asyncio.create_task(daily_briefing_loop(deps, app.bot))
-        asyncio.create_task(reminder_scheduler_loop(deps.reminders, app.bot))
-        asyncio.create_task(payments_loop(deps, app.bot))
+        serve_task: asyncio.Task | None = None
         try:
+            await app.initialize()
+            await app.start()
+            await initialize_runtime(app)
+            await app.updater.start_polling(drop_pending_updates=True)
+            tasks = [
+                asyncio.create_task(daily_briefing_loop(deps, app.bot), name="briefing"),
+                asyncio.create_task(
+                    reminder_scheduler_loop(deps.reminders, app.bot), name="reminders"
+                ),
+                asyncio.create_task(payments_loop(deps, app.bot), name="payments"),
+                asyncio.create_task(_maintenance_loop(deps), name="maintenance"),
+            ]
             if webapp_server is not None:
-                await webapp_server.serve()
+                serve_task = asyncio.create_task(webapp_server.serve(), name="webapp")
+                await serve_task
             else:
                 await asyncio.Event().wait()
         finally:
-            if app.updater.running:
-                await app.updater.stop()
-            if app.running:
-                await app.stop()
-            heartbeat_task.cancel()
+            if serve_task is not None and not serve_task.done():
+                if webapp_server is not None:
+                    webapp_server.should_exit = True
+                serve_task.cancel()
+                await asyncio.gather(serve_task, return_exceptions=True)
+            for task in tasks:
+                task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            try:
+                if app.updater.running:
+                    await app.updater.stop()
+            except Exception as exc:
+                logger.warning("updater stop failed: %s", exc)
+            try:
+                if app.running:
+                    await app.stop()
+            except Exception as exc:
+                logger.warning("app stop failed: %s", exc)
+            try:
+                await app.shutdown()
+            except Exception as exc:
+                logger.warning("app shutdown failed: %s", exc)
+    finally:
+        heartbeat_task.cancel()
+        await asyncio.gather(heartbeat_task, return_exceptions=True)
+        if deps is not None:
+            await _close_resources(deps)
 
 
 def main() -> None:
