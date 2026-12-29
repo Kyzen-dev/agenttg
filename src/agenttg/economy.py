@@ -6,11 +6,32 @@ from pathlib import Path
 
 import aiosqlite
 
-# Stars -> credits. Keep prices in Stars (XTR) and credits generous enough for a trial.
+# قیمت‌ها: Stars (XTR)، تومان (برای کارت‌به‌کارت/درگاه) و USDT-TRC20.
 PACKAGES = {
-    "starter": {"stars": 50, "credits": 5, "title": "بستهٔ شروع", "desc": "۵ اعتبار برای تصویر/صدا"},
-    "plus": {"stars": 150, "credits": 20, "title": "بستهٔ حرفه‌ای", "desc": "۲۰ اعتبار"},
-    "pro": {"stars": 400, "credits": 60, "title": "بستهٔ حرفه‌ای پلاس", "desc": "۶۰ اعتبار"},
+    "starter": {
+        "stars": 50,
+        "credits": 5,
+        "title": "بستهٔ شروع",
+        "desc": "۵ اعتبار برای تصویر/صدا",
+        "toman": 49_000,
+        "usdt": 1.0,
+    },
+    "plus": {
+        "stars": 150,
+        "credits": 20,
+        "title": "بستهٔ حرفه‌ای",
+        "desc": "۲۰ اعتبار",
+        "toman": 149_000,
+        "usdt": 3.0,
+    },
+    "pro": {
+        "stars": 400,
+        "credits": 60,
+        "title": "بستهٔ حرفه‌ای پلاس",
+        "desc": "۶۰ اعتبار",
+        "toman": 399_000,
+        "usdt": 8.0,
+    },
 }
 
 COSTS = {"image": 1, "tts": 1, "stt": 1}

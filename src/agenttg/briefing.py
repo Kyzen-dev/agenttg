@@ -52,6 +52,7 @@ NEWS_COUNT_OPTIONS: tuple[int, ...] = (2, 3, 4, 5)
 DEFAULT_NEWS_COUNT = 4
 
 # شهرهای پشتیبانی‌شدهٔ هوا: کلید ← (برچسب فارسی، عرض، طول)
+# شش شهر اول ترتیب چرخش تنظیمات Briefing را حفظ می‌کنند؛ بقیه برای جستجوی هوای شهرها هستند.
 CITIES: dict[str, tuple[str, float, float]] = {
     "tehran": ("تهران", 35.6892, 51.3890),
     "mashhad": ("مشهد", 36.2605, 59.6168),
@@ -59,6 +60,22 @@ CITIES: dict[str, tuple[str, float, float]] = {
     "shiraz": ("شیراز", 29.5918, 52.5837),
     "tabriz": ("تبریز", 38.0800, 46.2919),
     "karaj": ("کرج", 35.8400, 50.9391),
+    "ahvaz": ("اهواز", 31.3183, 48.6706),
+    "qom": ("قم", 34.6401, 50.8764),
+    "rasht": ("رشت", 37.2808, 49.5832),
+    "kermanshah": ("کرمانشاه", 34.3142, 47.0650),
+    "urmia": ("ارومیه", 37.5527, 45.0761),
+    "bandar_abbas": ("بندرعباس", 27.1832, 56.2666),
+    "yazd": ("یزد", 31.8974, 54.3569),
+    "kerman": ("کرمان", 30.2839, 57.0834),
+    "sari": ("ساری", 36.5633, 53.0601),
+    "qazvin": ("قزوین", 36.2688, 50.0041),
+    "hamedan": ("همدان", 34.7983, 48.5146),
+    "zanjan": ("زنجان", 36.6736, 48.4787),
+    "arak": ("اراک", 34.0917, 49.6892),
+    "sanandaj": ("سنندج", 35.3219, 46.9862),
+    "ardabil": ("اردبیل", 38.2498, 48.2933),
+    "bushehr": ("بوشهر", 28.9234, 50.8203),
 }
 
 # تعطیلات رسمی ۱۴۰۵ (کلید: (ماه، روز) شمسی ← عنوان)؛ fallback وقتی API در دسترس نیست.
@@ -693,15 +710,21 @@ def brief_market(items: list[dict]) -> str:
     return "\n".join(lines)
 
 
-async def _market_section(force: bool) -> str | None:
+async def get_market_items(*, force: bool = False) -> list[dict]:
+    """نرخ‌های زندهٔ بازار از TGJU با کش کوتاه‌مدت (مشترک بین Briefing و تحقیق/Inline)."""
+
     async def load() -> list[dict]:
         items = parse_market(await _fetch_json("https://call1.tgju.org/ajax.json", timeout=7.0))
         if not items:
             raise ValueError("market payload empty")
         return items
 
+    return await _cached("market", 300, load, force=force)
+
+
+async def _market_section(force: bool) -> str | None:
     try:
-        items = await _cached("market", 300, load, force=force)
+        items = await get_market_items(force=force)
     except Exception as exc:
         logger.warning("briefing market failed: %s", exc)
         return None

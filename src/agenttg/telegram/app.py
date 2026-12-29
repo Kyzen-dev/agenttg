@@ -111,6 +111,19 @@ from agenttg.telegram.keyboards import (
     voice_choice_keyboard,
 )
 from agenttg.telegram.link_handlers import extract_http_link, handle_link_summarize, on_link_detected
+from agenttg.telegram.payment_handlers import (
+    method_unavailable_message,
+    on_admin_payment_action,
+    on_admin_payments,
+    on_pay_cancel,
+    on_pay_card,
+    on_pay_check,
+    on_pay_crypto,
+    on_pay_online,
+    on_pay_track_prompt,
+    on_payment_pick,
+    on_pending_payment_track,
+)
 from agenttg.telegram.reminder_handlers import on_cancel_reminder, on_reminders
 from agenttg.telegram.summary_handlers import on_summary
 from agenttg.telegram.tts_handlers import VOICES, on_pending_tts, on_tts, tts_model_keyboard
@@ -159,6 +172,9 @@ BASE_COMMANDS = [
     ("docs", "اسناد من"),
     ("voice", "حالت پاسخ صوتی"),
     ("tts", "تبدیل متن به صدا"),
+    ("rates", "نرخ ارز و طلا"),
+    ("weather", "هوای شهر"),
+    ("news", "اخبار روز"),
     ("buy", "خرید اعتبار"),
     ("balance", "موجودی اعتبار"),
     ("invite", "دعوت دوستان"),
@@ -174,7 +190,13 @@ BASE_COMMANDS = [
     ("alias", "نام مستعار مخاطب"),
     ("help", "راهنما"),
 ]
-ADMIN_EXTRA = [("model", "تغییر مدل"), ("status", "وضعیت سرویس"), ("audit", "گزارش اکشن‌ها"), ("admin", "پنل مدیریت")]
+ADMIN_EXTRA = [
+    ("model", "تغییر مدل"),
+    ("status", "وضعیت سرویس"),
+    ("audit", "گزارش اکشن‌ها"),
+    ("payments", "سفارش‌های پرداخت"),
+    ("admin", "پنل مدیریت"),
+]
 
 
 def commands_for(is_admin: bool) -> list[tuple[str, str]]:
@@ -361,6 +383,101 @@ async def _cmd_balance(update, context):
     await update.message.reply_text(
         await on_balance(deps, update.effective_user.id), reply_markup=buy_keyboard()
     )
+
+
+async def _cmd_payments(update, context):
+    deps = context.bot_data["deps"]
+    if not is_admin(deps.settings, update.effective_user.id):
+        await update.message.reply_text(
+            "⛔ فقط مالک ربات به فهرست سفارش‌های پرداخت دسترسی دارد.",
+            reply_markup=_private_back_markup(update),
+        )
+        return
+    text, markup = await on_admin_payments(deps)
+    await update.message.reply_text(text, reply_markup=markup)
+
+
+def _news_topic_for_arg(arg: str) -> tuple[str, str, str]:
+    """(topic_key, label, short_arg) for /news <ai|tech|world>."""
+    raw = (arg or "").strip()
+    low = raw.lower()
+    if low.startswith(("ai", "هوش")):
+        return "ai_news", "هوش مصنوعی", "ai"
+    if low.startswith(("tech", "فناوری", "تکنولوژی", "گجت")):
+        return "tech_news", "فناوری و گجت", "tech"
+    return "world_news", "ایران و جهان", "world"
+
+
+async def live_topic_reply(
+    deps, topic: str, arg: str = ""
+) -> tuple[str, InlineKeyboardMarkup]:
+    """پاسخ زندهٔ دستورهای /rates /weather /news از منابع مستقیم (بدون توهم مدل)."""
+    topic = (topic or "").strip().lower()
+    if topic in ("rates", "market"):
+        prompt = "قیمت لحظه‌ای دلار، یورو و طلای ۱۸ عیار در ایران امروز"
+        topic_key = "market"
+        refresh = "quick:rates"
+        title = "نرخ ارز و طلا"
+    elif topic == "crypto":
+        prompt = "قیمت امروز بیت‌کوین و وضعیت بازار رمزارز"
+        topic_key = "crypto"
+        refresh = "quick:crypto"
+        title = "بیت‌کوین"
+    elif topic == "weather":
+        city = (arg or "").strip()[:20] or "تهران"
+        prompt = f"وضعیت هوای {city} امروز و فردا"
+        topic_key = "weather"
+        refresh = f"quick:weather:{city}"
+        title = f"هوای {city}"
+    elif topic == "news":
+        topic_key, label, short_arg = _news_topic_for_arg(arg)
+        prompt = f"آخرین اخبار {label} امروز"
+        refresh = f"quick:news:{short_arg}"
+        title = f"اخبار {label}"
+    else:
+        return (
+            "⚠️ موضوع زندهٔ ناشناخته است.",
+            InlineKeyboardMarkup([[InlineKeyboardButton("🔍 تحقیق سریع", callback_data="nav:research")], back_row()]),
+        )
+    text = await rh.direct_research_answer(deps, prompt, topic_key)
+    if not text:
+        return (
+            f"⚠️ دریافت {title} الان ممکن نشد؛ لطفاً کمی بعد دوباره تلاش کن.",
+            InlineKeyboardMarkup(
+                [
+                    [InlineKeyboardButton("🔄 تلاش مجدد", callback_data=refresh)],
+                    back_row(),
+                ]
+            ),
+        )
+    markup = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("🔄 به‌روزرسانی", callback_data=refresh),
+                InlineKeyboardButton("🔍 تحقیق سریع", callback_data="nav:research"),
+            ],
+            back_row(),
+        ]
+    )
+    return text, markup
+
+
+async def _cmd_rates(update, context):
+    deps = context.bot_data["deps"]
+    text, markup = await live_topic_reply(deps, "rates")
+    await update.message.reply_text(text, reply_markup=markup)
+
+
+async def _cmd_weather(update, context):
+    deps = context.bot_data["deps"]
+    text, markup = await live_topic_reply(deps, "weather", " ".join(context.args or []))
+    await update.message.reply_text(text, reply_markup=markup)
+
+
+async def _cmd_news(update, context):
+    deps = context.bot_data["deps"]
+    text, markup = await live_topic_reply(deps, "news", " ".join(context.args or []))
+    await update.message.reply_text(text, reply_markup=markup)
 
 
 async def _cmd_invite(update, context):
@@ -930,7 +1047,14 @@ async def _cmd_cancel(update, context):
     uid = update.effective_user.id
     clear_admin_pending(deps, uid)
     state = deps.user_state.setdefault(uid, {})
-    for flag in ("awaiting_tts", "awaiting_image", "awaiting_youtube", "awaiting_stt_text", "awaiting_image_edit"):
+    for flag in (
+        "awaiting_tts",
+        "awaiting_image",
+        "awaiting_youtube",
+        "awaiting_stt_text",
+        "awaiting_image_edit",
+        "awaiting_payment_track",
+    ):
         state.pop(flag, None)
     await update.message.reply_text(
         "❎ هر عملیات در انتظار لغو شد.",
@@ -1037,6 +1161,12 @@ async def _on_text(update, context):
         if handled_admin is not None:
             await message.reply_text(handled_admin, reply_markup=admin_keyboard())
             return
+    if update.effective_chat.type == "private" and deps.user_state.get(uid, {}).get(
+        "awaiting_payment_track"
+    ):
+        reply = await on_pending_payment_track(deps, uid, text, context.bot)
+        await message.reply_text(reply, reply_markup=InlineKeyboardMarkup([back_row()]))
+        return
     if deps.user_state.get(uid, {}).get("awaiting_tts"):
         deps.user_state[uid]["tts_text"] = text
         await on_pending_tts(deps, uid, context.bot, update.effective_chat.id)
@@ -1318,6 +1448,12 @@ async def _on_callback(update, context):
             "«حالت سریع» یعنی پاسخ با مدل کمکی (سبک‌تر و سریع‌تر).",
             reply_markup=research_keyboard(fast=fast),
         )
+    elif data.startswith("quick:"):
+        parts = data.split(":", 2)
+        topic = parts[1] if len(parts) > 1 else ""
+        arg = parts[2] if len(parts) > 2 else ""
+        text, markup = await live_topic_reply(deps, topic, arg)
+        await _safe_edit(query, text, reply_markup=markup)
     elif data.startswith("research:"):
         parts = data.split(":")
         mode = parts[1] if len(parts) > 1 else "q"
@@ -1796,6 +1932,59 @@ async def _on_callback(update, context):
                 ]
             ),
         )
+    elif data.startswith("pay:"):
+        # هر تعامل پرداختی، حالت انتظار کد پیگیری را پاک می‌کند
+        deps.user_state.get(uid, {}).pop("awaiting_payment_track", None)
+        parts = data.split(":", 2)
+        action = parts[1] if len(parts) > 1 else ""
+        arg = parts[2] if len(parts) > 2 else ""
+        if action in ("admin_ok", "admin_no", "admin_list"):
+            if not is_admin(deps.settings, uid):
+                await _safe_edit(
+                    query,
+                    "⛔ فقط مالک ربات می‌تواند سفارش‌های پرداخت را بررسی کند.",
+                    reply_markup=InlineKeyboardMarkup([back_row()]),
+                )
+            elif action == "admin_list":
+                text, markup = await on_admin_payments(deps)
+                await _safe_edit(query, text, reply_markup=markup)
+            else:
+                text, markup = await on_admin_payment_action(
+                    deps, arg, uid, action == "admin_ok", context.bot
+                )
+                await _safe_edit(query, text, reply_markup=markup)
+        elif action == "off":
+            await _safe_edit(
+                query,
+                method_unavailable_message(deps.settings, arg),
+                reply_markup=InlineKeyboardMarkup(
+                    [
+                        [InlineKeyboardButton("⭐ خرید با Telegram Stars", callback_data="nav:economy")],
+                        back_row(),
+                    ]
+                ),
+            )
+        elif action == "pick":
+            text, markup = await on_payment_pick(deps, arg)
+            await _safe_edit(query, text, reply_markup=markup)
+        elif action == "card":
+            text, markup = await on_pay_card(deps, uid, chat_id, arg)
+            await _safe_edit(query, text, reply_markup=markup)
+        elif action == "online":
+            text, markup = await on_pay_online(deps, uid, chat_id, arg)
+            await _safe_edit(query, text, reply_markup=markup)
+        elif action == "crypto":
+            text, markup = await on_pay_crypto(deps, uid, chat_id, arg)
+            await _safe_edit(query, text, reply_markup=markup)
+        elif action == "check":
+            text, markup = await on_pay_check(deps, uid, arg, context.bot)
+            await _safe_edit(query, text, reply_markup=markup)
+        elif action == "cancel":
+            text, markup = await on_pay_cancel(deps, uid, arg)
+            await _safe_edit(query, text, reply_markup=markup)
+        elif action == "track":
+            text, markup = await on_pay_track_prompt(deps, uid, arg)
+            await _safe_edit(query, text, reply_markup=markup)
     elif data.startswith(("approve:", "deny:")):
         if not is_admin(deps.settings, uid):
             await _safe_edit(query, "⛔ فقط مالک می‌تواند اکشن حساس را تأیید کند.", reply_markup=InlineKeyboardMarkup([back_row()]))
@@ -1881,8 +2070,12 @@ def build_application(settings: Settings, deps) -> Application:
     app.add_handler(CommandHandler("audit", _cmd_audit))
     app.add_handler(CommandHandler("admin", _cmd_admin))
     app.add_handler(CommandHandler("model", _cmd_model))
+    app.add_handler(CommandHandler("rates", _cmd_rates))
+    app.add_handler(CommandHandler("weather", _cmd_weather))
+    app.add_handler(CommandHandler("news", _cmd_news))
     app.add_handler(CommandHandler("buy", _cmd_buy))
     app.add_handler(CommandHandler("balance", _cmd_balance))
+    app.add_handler(CommandHandler("payments", _cmd_payments))
     app.add_handler(CommandHandler("invite", _cmd_invite))
     app.add_handler(CommandHandler("weekly", _cmd_weekly))
     app.add_handler(CommandHandler("groupreport", _cmd_groupreport))

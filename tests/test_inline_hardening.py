@@ -82,14 +82,17 @@ async def test_inline_show_edits_message_with_result(settings):
     assert query.answered == []
 
 
-async def test_inline_show_pending_answers_alert(settings):
+async def test_inline_show_pending_computes_and_edits(settings, monkeypatch):
+    monkeypatch.setattr("agenttg.telegram.inline_handlers._compute_inline", _noop_compute)
     deps = make_deps(settings)
-    deps.user_state.setdefault(111, {})["inline_jobs"] = {"abc": {"query": "تست", "result": None}}
+    deps.user_state.setdefault(111, {})["inline_jobs"] = {
+        "abc": {"query": "تست", "result": None, "status": "queued"}
+    }
     bot = InlineBot()
     query = FakeQuery()
     await on_inline_show(deps, "abc", 111, query, bot)
-    assert bot.edits == []
-    assert query.answered and query.answered[0][1] is True
+    assert query.answered and query.answered[0][1] is False
+    assert bot.edits and bot.edits[0][:2] == ("پاسخ", "imsg")
 
 
 async def test_inline_show_unknown_job_answers_alert(settings):

@@ -19,6 +19,7 @@ from agenttg.economy import CreditStore
 from agenttg.feedback import FeedbackStore
 from agenttg.images.assets import ImageAssetStore
 from agenttg.memory import MemoryStore
+from agenttg.payments import PaymentStore, payments_loop
 from agenttg.reminders import ReminderStore, reminder_scheduler_loop, reminders_db_path
 from agenttg.telegram.app import build_application, initialize_runtime
 from agenttg.usage import UsageStore
@@ -48,6 +49,8 @@ async def build_deps(settings: Settings) -> Deps:
     await settings_store.setup()
     credits = CreditStore(Path(settings.db.sqlite_path).parent / "credits.db")
     await credits.setup()
+    payments = PaymentStore(Path(settings.db.sqlite_path).parent / "payments.db")
+    await payments.setup()
     voice_assets = VoiceAssetStore(
         Path(settings.db.sqlite_path).parent / "voice_assets.db",
         Path(settings.db.sqlite_path).parent / "voice-assets",
@@ -73,6 +76,7 @@ async def build_deps(settings: Settings) -> Deps:
         docs=DocumentStore(documents_db_path(settings)),
         settings_store=settings_store,
         credits=credits,
+        payments=payments,
         voice_assets=voice_assets,
         usage_store=usage_store,
         feedback=feedback_store,
@@ -162,6 +166,7 @@ async def _amain() -> None:
         await app.updater.start_polling(drop_pending_updates=True)
         asyncio.create_task(daily_briefing_loop(deps, app.bot))
         asyncio.create_task(reminder_scheduler_loop(deps.reminders, app.bot))
+        asyncio.create_task(payments_loop(deps, app.bot))
         try:
             if webapp_server is not None:
                 await webapp_server.serve()

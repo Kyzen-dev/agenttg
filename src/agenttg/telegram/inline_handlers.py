@@ -146,6 +146,49 @@ async def _answer(bot, query_id: str, results, **kwargs) -> None:
         logger.warning("answer_inline_query failed: %s", exc)
 
 
+def _quick_inline_topic(text: str) -> str | None:
+    """Quick live-data topics for inline mode (answer immediately, no LLM/chosen feedback needed)."""
+    normalized = _normalize_query(text)
+    if not normalized or len(normalized) > 45:
+        return None
+    low = normalized.lower()
+    if any(word in normalized for word in ("عکس", "تصویر", "نقاشی")):
+        return None
+    if any(k in normalized for k in ("بیت‌کوین", "بیتکوین", "بیت کوین", "رمزارز")) or re.search(
+        r"\b(bitcoin|btc)\b", low
+    ):
+        return "crypto"
+    if any(k in normalized for k in ("دلار", "یورو", "طلا", "نرخ ارز", "قیمت ارز")):
+        return "market"
+    if re.search(r"(هوا|دما|باران|برف)", normalized):
+        return "weather"
+    if re.fullmatch(
+        r"(اخبار|خبرهای)\s*(ai|هوش مصنوعی|فناوری|تکنولوژی|ایران|جهان|روز)?", low
+    ):
+        if "هوش مصنوعی" in normalized or low.endswith("ai"):
+            return "ai_news"
+        if "فناوری" in normalized or "تکنولوژی" in normalized:
+            return "tech_news"
+        return "world_news"
+    return None
+
+
+async def quick_inline_answer(deps: Deps, text: str) -> str | None:
+    """پاسخ فوری از منابع زنده (ارز/طلا، هوا، اخبار) برای حالت inline."""
+    topic = _quick_inline_topic(text)
+    if topic is None:
+        return None
+    from agenttg.telegram import research_handlers as rh
+
+    try:
+        return await asyncio.wait_for(
+            rh.direct_research_answer(deps, _normalize_query(text), topic), timeout=5.0
+        )
+    except Exception as exc:
+        logger.debug("quick inline answer failed: %s", exc)
+        return None
+
+
 def _article(
     title: str,
     text: str,
@@ -393,6 +436,26 @@ async def on_inline_query(deps: Deps, query, bot) -> None:
         kind = "text"
         norm = _normalize_query(text)
 
+    if kind == "text":
+        quick_answer = await quick_inline_answer(deps, text)
+        if quick_answer:
+            quick_id = f"inline-quick-{uuid4().hex[:8]}"
+            ready = _article(
+                "✅ پاسخ آماده",
+                _truncate(quick_answer),
+                _preview(quick_answer),
+                reply_markup=panel_keyboard(username),
+                result_id=quick_id,
+            )
+            await _answer(
+                bot,
+                query.id,
+                [ready, _ask_in_bot_article(text), _docs_article(), _upload_article()],
+                cache_time=0,
+                is_personal=True,
+            )
+            return
+
     jobs = deps.user_state.setdefault(uid, {}).setdefault("inline_jobs", {})
     now = time.time()
     _prune_jobs(jobs, now)
@@ -444,8 +507,8 @@ async def on_inline_query(deps: Deps, query, bot) -> None:
 
     pending = _article(
         "⏳ پاسخ در حال آماده‌سازی",
-        "جواب کامل به محض آماده شدن در این پیام نمایش داده می‌شود.",
-        "کلیک کن تا نتیجه اینجا بیاید",
+        "جواب کامل با زدن دکمهٔ «📥 نمایش جواب» در همین پیام نمایش داده می‌شود.",
+        "برای دریافت جواب روی «نمایش جواب» بزن",
         reply_markup=InlineKeyboardMarkup(
             [[InlineKeyboardButton("📥 نمایش جواب", callback_data=f"inline:show:{job_id}")]]
         ),
@@ -494,32 +557,58 @@ async def _edit_inline_message(
 
 
 async def on_inline_show(deps: Deps, job_id: str, user_id: int, query, bot) -> None:
-    """دکمهٔ «نمایش جواب/وضعیت» روی پیام inline."""
+    """دکمهٔ «نمایش جواب/وضعیت» روی پیام inline.
+
+    این مسیر عمداً به رویداد chosen_inline_result وابسته نیست؛ چون Telegram به‌صورت
+    پیش‌فرض بازخورد انتخاب inline را نمی‌فرستد. با کلیک روی دکمه، محاسبه شروع/ادامه
+    پیدا می‌کند و همان پیام inline ویرایش می‌شود.
+    """
     job = deps.user_state.get(user_id, {}).get("inline_jobs", {}).get(job_id)
     if job is None:
         await _answer_callback(query, "این درخواست پیدا نشد؛ دوباره در حالت inline بپرس.", True)
         return
-    if (job.get("kind") or "text") == "image" and job.get("delivery") == "inline":
-        await _answer_callback(query, job.get("result") or "تصویر در همین پیام نمایش داده شد.")
+    markup = panel_keyboard(getattr(bot, "username", None))
+    inline_message_id = getattr(query, "inline_message_id", None)
+
+    if (job.get("kind") or "text") == "image":
+        if job.get("delivery") == "inline" and job.get("result"):
+            await _answer_callback(query, job.get("result") or "تصویر در همین پیام نمایش داده شد.")
+            return
+        status = _job_status(job)
+        if status in ("queued", "pending") or (
+            job.get("result") is None and status != "error"
+        ):
+            await _answer_callback(query, "⏳ در حال ساخت تصویر…")
+            task = await _start_inline_image(deps, job_id, user_id, job, inline_message_id, bot)
+            if task is not None:
+                try:
+                    await task
+                except Exception as exc:
+                    logger.debug("inline image task failed: %s", exc)
+            if job.get("delivery") == "inline":
+                return
+        text = job.get("result") or "⚠️ ساخت تصویر ناموفق بود؛ کمی بعد دوباره تلاش کن."
+        if job.get("delivery") == "failed":
+            await _answer_callback(query, "⚠️ ارسال تصویر ممکن نشد؛ ابتدا ربات را باز کن و /start بزن.", True)
+        await _edit_inline_message(
+            bot, inline_message_id, user_id, text, markup, log_label="inline image show"
+        )
         return
+
     text = job.get("result")
     if text is None:
-        await _answer_callback(query, "⏳ هنوز آماده نشده؛ چند ثانیه بعد دوباره بزن.", True)
-        return
+        await _answer_callback(query, "⏳ در حال آماده‌سازی جواب…")
+        task = await _ensure_compute(deps, job_id, user_id, job)
+        if task is not None:
+            try:
+                await task
+            except Exception as exc:
+                logger.debug("inline compute task failed: %s", exc)
+        text = job.get("result") or "⚠️ نتوانستم جواب بسازم. لطفاً همان سؤال را در خود ربات بپرس."
     text = _truncate(text)
-    markup = panel_keyboard(getattr(bot, "username", None))
-    try:
-        if getattr(query, "inline_message_id", None):
-            await bot.edit_message_text(text, inline_message_id=query.inline_message_id, reply_markup=markup)
-        elif getattr(query, "message", None) is not None:
-            await query.edit_message_text(text, reply_markup=markup)
-        else:
-            await bot.send_message(user_id, text, reply_markup=markup)
-    except Exception as exc:
-        if "message is not modified" in str(exc).lower():
-            return
-        logger.warning("inline show edit failed, sending a new message: %s", exc)
-        await bot.send_message(user_id, text, reply_markup=markup)
+    await _edit_inline_message(
+        bot, inline_message_id, user_id, text, markup, log_label="inline show"
+    )
 
 
 async def _enhance_inline_image_prompt(prompt: str, settings) -> str:
@@ -746,6 +835,8 @@ async def on_chosen_inline_result(deps: Deps, chosen, bot) -> None:
     if not (chosen.result_id or "").startswith("inline-"):
         return
     job_id = chosen.result_id.split("-", 1)[1]
+    if job_id.startswith("quick-"):
+        return  # پاسخ فوری از قبل کامل در پیام inline قرار گرفته است
     user_id = chosen.from_user.id
     jobs = deps.user_state.setdefault(user_id, {}).setdefault("inline_jobs", {})
     _prune_jobs(jobs)

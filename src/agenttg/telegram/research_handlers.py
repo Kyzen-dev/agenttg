@@ -1,9 +1,14 @@
 """Quick research presets: direct live search + one-shot streamed summary."""
 from __future__ import annotations
 
+import asyncio
 import logging
+import re
+from datetime import datetime
 
+from agenttg import briefing
 from agenttg.agent import Deps
+from agenttg.briefing import CITIES, TEHRAN_TZ
 from agenttg.models_registry import build_model_for_spec
 from agenttg.streaming import ResponseStreamer
 from agenttg.telegram.auth import is_admin
@@ -12,6 +17,8 @@ from agenttg.tools.web_search import _UNAVAILABLE, web_search_tool
 from agenttg.usage import UsageCallback
 
 logger = logging.getLogger(__name__)
+
+_fa = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 
 RESEARCH_SYSTEM_PROMPT = (
     "تو دستیار تحقیق سریع فارسی هستی. فقط بر اساس نتایج جستجوی زیر پاسخ بده.\n"
@@ -28,6 +35,222 @@ RESEARCH_UNAVAILABLE_PROMPT = (
     "- صریح بگو که اطلاعات لحظه‌ای/به‌روز در دسترس نیست و برای قیمت یا خبر فوری به منبع معتبر مراجعه شود.\n"
     "- حدس نزن و عدد جعلی نساز."
 )
+
+
+def _weather_city_key(text: str) -> str:
+    """تشخیص شهر از متن؛ اگر شهر شناخته‌شده‌ای نبود، تهران."""
+    raw = text or ""
+    for key, (label, _, _) in CITIES.items():
+        if label and label in raw:
+            return key
+        if re.search(rf"(?<![A-Za-z]){re.escape(key)}(?![A-Za-z])", raw, re.IGNORECASE):
+            return key
+    return "tehran"
+
+
+def detect_research_topic(prompt: str) -> str | None:
+    """تشخیص موضوع‌های دارای منبع دادهٔ مستقیم برای دکمه‌های تحقیق سریع.
+
+    خروجی: weather | crypto | market | ai_news | tech_news | world_news یا None
+    """
+    text = (prompt or "").strip()
+    if not text:
+        return None
+    low = text.lower()
+    if "هوا" in text and not any(word in text for word in ("عکس", "تصویر")):
+        return "weather"
+    if any(k in text for k in ("بیت‌کوین", "بیتکوین", "بیت کوین", "رمزارز", "ارز دیجیتال")) or re.search(
+        r"\b(bitcoin|btc)\b", low
+    ):
+        return "crypto"
+    if any(k in text for k in ("دلار", "یورو", "طلای ۱۸", "طلا", "نرخ ارز", "قیمت ارز")):
+        return "market"
+    if any(k in text for k in ("اخبار هوش مصنوعی", "هوش مصنوعی امروز", "اخبار ai")) or re.search(
+        r"اخبار\s+ai", low
+    ):
+        return "ai_news"
+    if any(k in text for k in ("فناوری", "گجت", "تکنولوژی")):
+        return "tech_news"
+    if any(k in text for k in ("اخبار روز", "اخبار ایران", "اخبار جهان", "اخبار مهم")):
+        return "world_news"
+    return None
+
+
+def _news_header(title: str) -> list[str]:
+    return [f"{title} — به‌روزرسانی زنده", ""]
+
+
+def _render_news_plain(items: list[briefing.NewsItem], title: str, limit: int = 5) -> str:
+    if not items:
+        return ""
+    lines = _news_header(title)
+    for index, item in enumerate(items[:limit], 1):
+        lines.append(f"{index}.".translate(_fa) + f" {item.title.strip()}")
+        if item.source:
+            lines.append(f"   منبع: {item.source}")
+        if item.url.startswith(("http://", "https://")):
+            lines.append(f"   {item.url}")
+        lines.append("")
+    now = briefing._fa_time(datetime.now(TEHRAN_TZ))
+    lines.append(f"⏱ {now} به وقت تهران")
+    return "\n".join(lines).strip()
+
+
+async def _direct_market_answer(topic: str) -> str:
+    items = await briefing.get_market_items()
+    if topic == "crypto":
+        selected = [item for item in items if item.get("key") == "crypto-bitcoin"]
+        title = "₿ بیت‌کوین — نرخ زنده"
+    else:
+        wanted = ("price_dollar_rl", "price_eur", "geram18")
+        selected = [item for item in items if item.get("key") in wanted]
+        title = "💱 ارز و طلا — نرخ‌های زنده"
+    if not selected:
+        raise RuntimeError("market items unavailable")
+    lines = [title, ""]
+    for item in selected:
+        line = f"{item['emoji']} {item['label']}: {item['value']} {item['unit']}"
+        if item.get("change"):
+            line += f"  {item['change']}"
+        lines.append(line)
+    now = briefing._fa_time(datetime.now(TEHRAN_TZ))
+    lines += ["", f"⏱ {now} به وقت تهران · منبع: TGJU (tgju.org)"]
+    return "\n".join(lines)
+
+
+async def _direct_weather_answer(prompt: str) -> str:
+    city_key = _weather_city_key(prompt)
+    info = await briefing._fetch_weather(city_key)
+    city_label = CITIES.get(city_key, CITIES["tehran"])[0]
+    emoji, description = briefing._weather_info(info.get("code", 0))
+    lines = [
+        f"🌤 هوای {city_label} — به‌روزرسانی زنده",
+        "",
+        f"{emoji} {briefing._fmt_temp(info.get('temp'))} · {description}",
+    ]
+    details = []
+    if info.get("max") is not None:
+        details.append(f"بیشینه {briefing._fmt_temp(info['max'])}")
+    if info.get("min") is not None:
+        details.append(f"کمینه {briefing._fmt_temp(info['min'])}")
+    if info.get("precip") is not None:
+        details.append(f"بارش {briefing._fa_digits(info['precip'])}٪")
+    if details:
+        lines.append(" · ".join(details))
+    if info.get("tomorrow_max") is not None:
+        t_emoji, _ = briefing._weather_info(info.get("tomorrow_code") or 0)
+        tomorrow = f"فردا: {t_emoji} {briefing._fmt_temp(info['tomorrow_max'])}"
+        if info.get("tomorrow_min") is not None:
+            tomorrow += f" / {briefing._fmt_temp(info['tomorrow_min'])}"
+        lines.append(tomorrow)
+    lines.append(briefing._weather_advice(info))
+    now = briefing._fa_time(datetime.now(TEHRAN_TZ))
+    lines += ["", f"⏱ {now} به وقت تهران · منبع: Open-Meteo"]
+    return "\n".join(lines)
+
+
+async def _load_topic_news(topic: str) -> list[briefing.NewsItem]:
+    if topic == "ai_news":
+        return await briefing._fetch_news_items()
+
+    if topic == "tech_news":
+
+        async def load_tech() -> list[briefing.NewsItem]:
+            results = await asyncio.gather(
+                *(
+                    briefing._fetch_text(url, timeout=7.0)
+                    for url, _ in briefing.FEEDS
+                ),
+                return_exceptions=True,
+            )
+            collected: list[briefing.NewsItem] = []
+            for (url, name), result in zip(briefing.FEEDS, results, strict=True):
+                if isinstance(result, Exception):
+                    logger.debug("research feed %s failed: %s", url, result)
+                    continue
+                collected.extend(
+                    briefing.parse_feed_items(str(result), name, require_ai=False)
+                )
+            if collected:
+                return collected
+            xml = await briefing._fetch_text(
+                "https://news.google.com/rss/search",
+                timeout=7.0,
+                params={"q": "فناوری when:2d", "hl": "fa", "gl": "IR", "ceid": "IR:fa"},
+            )
+            items = briefing.parse_feed_items(xml, "Google News", require_ai=False)
+            if not items:
+                raise RuntimeError("no technology news source returned items")
+            return items
+
+        return await briefing._cached("research:tech_news", 600, load_tech)
+
+    if topic == "world_news":
+        sources = (
+            ("https://feeds.bbci.co.uk/persian/rss.xml", "BBC فارسی"),
+            ("https://www.irna.ir/rss", "ایرنا"),
+        )
+
+        async def load_world() -> list[briefing.NewsItem]:
+            results = await asyncio.gather(
+                *(briefing._fetch_text(url, timeout=7.0) for url, _ in sources),
+                return_exceptions=True,
+            )
+            collected: list[briefing.NewsItem] = []
+            for (url, name), result in zip(sources, results, strict=True):
+                if isinstance(result, Exception):
+                    logger.debug("research news feed %s failed: %s", url, result)
+                    continue
+                collected.extend(
+                    briefing.parse_feed_items(str(result), name, require_ai=False)
+                )
+            if collected:
+                return collected
+            xml = await briefing._fetch_text(
+                "https://news.google.com/rss/search",
+                timeout=7.0,
+                params={"q": "اخبار ایران when:1d", "hl": "fa", "gl": "IR", "ceid": "IR:fa"},
+            )
+            items = briefing.parse_feed_items(xml, "Google News", require_ai=False)
+            if not items:
+                raise RuntimeError("no world news source returned items")
+            return items
+
+        return await briefing._cached("research:world_news", 600, load_world)
+
+    raise ValueError(f"unknown news topic: {topic}")
+
+
+async def _direct_news_answer(topic: str) -> str:
+    titles = {
+        "ai_news": "🤖 اخبار هوش مصنوعی",
+        "tech_news": "📱 فناوری و گجت‌های تازه",
+        "world_news": "🌍 اخبار ایران و جهان",
+    }
+    items = await _load_topic_news(topic)
+    selected = briefing._select_news(items, 5)
+    text = _render_news_plain(selected, titles[topic], limit=5)
+    if not text:
+        raise RuntimeError("no news items")
+    return text
+
+
+async def direct_research_answer(deps: Deps, prompt: str, topic: str | None = None) -> str | None:
+    """پاسخ مستقیم و بی‌توهم از منابع زنده برای موضوع‌های پشتیبانی‌شده؛ None یعنی نیاز به جستجوی عمومی."""
+    topic = topic or detect_research_topic(prompt)
+    if topic is None:
+        return None
+    try:
+        if topic == "weather":
+            return await _direct_weather_answer(prompt)
+        if topic in ("market", "crypto"):
+            return await _direct_market_answer(topic)
+        if topic in ("ai_news", "tech_news", "world_news"):
+            return await _direct_news_answer(topic)
+    except Exception as exc:
+        logger.warning("direct research source failed for %s: %s", topic, exc)
+        return None
+    return None
 
 
 async def _run_search(deps: Deps, prompt: str) -> str:
@@ -86,6 +309,15 @@ async def on_research(
         await streamer.start(reply_markup=stop_keyboard())
         try:
             await streamer.update("🔍 در حال جستجوی منابع زنده…", force=True)
+            direct_text = await direct_research_answer(deps, prompt)
+            if state.get("stop"):
+                await streamer.cancel(reply_markup=chat_nav_keyboard() if chat_id > 0 else None)
+                return None
+            nav_markup = chat_nav_keyboard() if chat_id > 0 else None
+            if direct_text:
+                await streamer.finish(direct_text, reply_markup=nav_markup)
+                state.pop("last_failed_text", None)
+                return direct_text
             try:
                 search_results = await _run_search(deps, prompt)
             except Exception as exc:
@@ -122,7 +354,6 @@ async def on_research(
                 if content:
                     final_text += content
                     await streamer.update(final_text)
-            nav_markup = chat_nav_keyboard() if chat_id > 0 else None
             await streamer.finish(final_text, reply_markup=nav_markup)
             state.pop("last_failed_text", None)
             return final_text

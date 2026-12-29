@@ -10,10 +10,15 @@ from pathlib import Path
 
 import aiosqlite
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from agenttg.agent import Deps
+from agenttg.payments import (
+    handle_online_callback,
+    process_card_sms,
+    verify_webhook_secret,
+)
 from agenttg.telegram.auth import is_admin, is_allowed
 from agenttg.telegram.handlers import on_model_set, on_settings_toggle, user_model_options, voice_mode_of
 from agenttg.telegram_actions.audit import AuditLog
@@ -455,6 +460,82 @@ def create_webapp(deps: Deps) -> FastAPI:
         await audit.setup()
         await audit.record(user["id"], "admin_credit", str(target), "done", params=f"+{amount} {reason}")
         return {"ok": True, "user_id": target, "credits": balance}
+
+    def _payment_page(title: str, body: str) -> HTMLResponse:
+        content = (
+            "<!doctype html><html lang=\"fa\" dir=\"rtl\"><head><meta charset=\"utf-8\">"
+            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+            f"<title>{title}</title>"
+            "<style>body{font-family:system-ui,Tahoma,sans-serif;background:#0f172a;color:#e2e8f0;"
+            "display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}"
+            ".card{background:#1e293b;border-radius:16px;padding:28px;max-width:420px;text-align:center;"
+            "box-shadow:0 8px 30px rgba(0,0,0,.35)}h1{font-size:1.25rem;margin:0 0 12px}"
+            "p{line-height:1.9;margin:0;color:#cbd5e1}</style></head>"
+            f"<body><div class=\"card\"><h1>{title}</h1><p>{body}</p></div></body></html>"
+        )
+        return HTMLResponse(content=content, status_code=200)
+
+    @app.api_route("/api/payments/callback", methods=["GET", "POST"])
+    @app.api_route("/api/payments/online/callback", methods=["GET", "POST"])
+    async def payment_online_callback(request: Request):
+        params = dict(request.query_params)
+        if request.method == "POST":
+            try:
+                body = await request.json()
+                if isinstance(body, dict):
+                    params.update(body)
+            except Exception:
+                pass
+        try:
+            result = await handle_online_callback(deps, params)
+        except Exception as exc:
+            logger.warning("online payment callback failed: %s", exc)
+            result = {"ok": False, "message": "خطا در بررسی پرداخت."}
+        if result.get("ok"):
+            return _payment_page(
+                "✅ پرداخت تأیید شد",
+                "اعتبار به حساب شما اضافه شد. لطفاً به ربات تلگرام برگردید و /balance را بزنید.",
+            )
+        return _payment_page(
+            "⚠️ پرداخت تأیید نشد",
+            "اگر مبلغی از حساب شما کسر شده است، لطفاً به ربات برگردید، دکمهٔ «بررسی پرداخت» را بزنید "
+            "یا از طریق /support پیگیری کنید.",
+        )
+
+    @app.post("/api/payments/card/webhook")
+    async def payment_card_webhook(request: Request):
+        try:
+            payload = await request.json()
+        except Exception:
+            payload = {}
+        if not isinstance(payload, dict):
+            payload = {}
+        secret = (
+            request.headers.get("X-Webhook-Secret")
+            or request.query_params.get("secret")
+            or payload.get("secret")
+            or ""
+        )
+        if not verify_webhook_secret(deps.settings, secret):
+            return JSONResponse(status_code=403, content={"ok": False, "detail": "secret نامعتبر است"})
+        text = (
+            payload.get("text")
+            or payload.get("message")
+            or payload.get("body")
+            or payload.get("sms")
+            or ""
+        )
+        if not str(text).strip():
+            return JSONResponse(status_code=400, content={"ok": False, "detail": "متن پیامک خالی است"})
+        dedupe = str(payload.get("id") or payload.get("message_id") or "") or None
+        try:
+            result = await process_card_sms(
+                deps, None, str(text), source="webhook", dedupe_key=dedupe
+            )
+        except Exception as exc:
+            logger.warning("card webhook processing failed: %s", exc)
+            return JSONResponse(status_code=500, content={"ok": False, "detail": "خطای پردازش"})
+        return JSONResponse(content=result)
 
     static_dir = Path(__file__).parent / "static"
     app.mount("/", StaticFiles(directory=static_dir, html=True), name="static")

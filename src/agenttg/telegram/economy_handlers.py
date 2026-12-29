@@ -26,6 +26,8 @@ def _fa(n: int) -> str:
 def _reason_label(reason: str) -> str:
     if reason in _REASON_LABELS:
         return _REASON_LABELS[reason]
+    if reason.startswith("order:"):
+        return "خرید اعتبار (پرداخت جایگزین)"
     if reason.startswith("stars:"):
         return "خرید اعتبار با Stars"
     if reason.startswith("refund:"):
@@ -37,9 +39,17 @@ def _reason_label(reason: str) -> str:
     return reason
 
 
+def _fa_price(amount: int) -> str:
+    return f"{int(amount):,}".translate(str.maketrans("0123456789,", "۰۱۲۳۴۵۶۷۸۹٬"))
+
+
 def buy_keyboard() -> InlineKeyboardMarkup:
+    # هر بسته یک ردیف دارد: ستاره (Stars) و پرداخت ریالی/کارت/رمزارز؛ ردیف‌ها برای سازگاری تست‌ها حفظ شده‌اند.
     rows = [
-        [InlineKeyboardButton(f"{pkg['title']} · {pkg['stars']} ⭐", callback_data=f"buy:{key}")]
+        [
+            InlineKeyboardButton(f"{pkg['title']} · {pkg['stars']} ⭐", callback_data=f"buy:{key}"),
+            InlineKeyboardButton(f"💳 {_fa_price(pkg['toman'])} ت", callback_data=f"pay:pick:{key}"),
+        ]
         for key, pkg in PACKAGES.items()
     ]
     rows.append(back_row())
@@ -58,14 +68,17 @@ async def on_balance(deps: Deps, user_id: int) -> str:
             lines.append(f"• {sign}{_fa(abs(delta))} — {_reason_label(row['reason'])}")
     else:
         lines.append("\nهنوز تراکنشی نداری؛ با اولین /start اعتبار هدیه دریافت می‌کنی.")
-    lines.append("\nبرای خرید اعتبار /buy را بزن.")
+    lines.append("\nبرای خرید اعتبار /buy را بزن (Stars یا کارت‌به‌کارت/درگاه/رمزارز).")
     return "\n".join(lines)
 
 
 async def on_buy(deps: Deps, user_id: int) -> tuple[str, InlineKeyboardMarkup]:
     text = (
-        "⭐ خرید اعتبار با Telegram Stars\n\n"
-        "پرداخت امن و آنی؛ اعتبار بلافاصله پس از پرداخت به موجودی‌ات اضافه می‌شود و منقضی نمی‌شود.\n"
+        "⭐ خرید اعتبار — پرداخت سریع و امن\n\n"
+        "۱) Telegram Stars: پرداخت آنی درون‌تلگرامی — دکمهٔ ستارهٔ هر بسته را بزن.\n"
+        "۲) پرداخت جایگزین: کارت‌به‌کارت با تأیید خودکار، درگاه آنلاین (زرین‌پال/زیبال) "
+        "یا USDT-TRC20 — دکمهٔ «💳 تومان» همان بسته را بزن.\n\n"
+        "اعتبار بلافاصله پس از پرداخت موفق اضافه می‌شود و منقضی نمی‌شود.\n"
         "تصویر، صدا و رونویسی هر کدام ۱ اعتبار مصرف می‌کنند."
     )
     return text, buy_keyboard()

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 _ENV_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _FULL_ENV_RE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$")
@@ -18,6 +18,20 @@ OPTIONAL_ENV_VARS = {
     "ANTHROPIC_API_KEY",
     "GOOGLE_API_KEY",
     "YOUTUBE_PROXY_URL",
+    "PAY_CARD_NUMBER",
+    "PAY_CARD_HOLDER",
+    "PAY_CARD_BANK",
+    "PAY_CARD_WEBHOOK_SECRET",
+    "PAY_IMAP_HOST",
+    "PAY_IMAP_USER",
+    "PAY_IMAP_PASSWORD",
+    "PAY_IMAP_SENDER_FILTER",
+    "PAY_ONLINE_PROVIDER",
+    "PAY_ONLINE_MERCHANT_ID",
+    "PAY_ONLINE_CALLBACK_URL",
+    "PAY_TRON_ADDRESS",
+    "PAY_TRON_API_KEY",
+    "PAY_SUPPORT_USERNAME",
 }
 
 
@@ -115,6 +129,96 @@ class WebappSettings(BaseModel):
     dev_tunnel: str | None = None
 
 
+class PaymentsSettings(BaseModel):
+    """پرداخت‌های جایگزین Stars: کارت‌به‌کارت خودکار، درگاه آنلاین و USDT-TRC20.
+
+    هر روش فقط وقتی فعال می‌شود که فیلدهای لازمش پر شده باشند؛ نبودِ کلید/تنظیمات
+    باعث خطای راه‌اندازی نمی‌شود و فقط همان روش در UI غیرفعال می‌ماند.
+    """
+
+    # کارت‌به‌کارت (تأیید خودکار با ایمیل پیامک‌های بانک یا وب‌هوک)
+    card_number: str | None = None
+    card_holder: str | None = None
+    card_bank: str | None = None
+    card_webhook_secret: str | None = None
+    imap_host: str | None = None
+    imap_port: int = 993
+    imap_ssl: bool = True
+    imap_user: str | None = None
+    imap_password: str | None = None
+    imap_mailbox: str = "INBOX"
+    imap_search: str = "UNSEEN"
+    imap_sender_filter: str | None = None
+    imap_poll_interval: int = 10
+    card_order_ttl_minutes: int = 30
+
+    # درگاه آنلاین (زرین‌پال یا زیبال)
+    online_provider: Literal["zarinpal", "zibal"] | None = None
+    online_merchant_id: str | None = None
+    online_callback_url: str | None = None
+    online_sandbox: bool = False
+    online_order_ttl_minutes: int = 30
+
+    # رمزارز USDT-TRC20 با پایش مستقیم تراکنش‌های آدرس
+    crypto_trc20_address: str | None = None
+    crypto_api_key: str | None = None
+    crypto_poll_interval: int = 15
+    crypto_order_ttl_minutes: int = 60
+
+    support_username: str | None = None
+
+    @field_validator("online_provider", mode="before")
+    @classmethod
+    def _blank_provider_to_none(cls, value):
+        if value is None:
+            return None
+        text = str(value).strip().lower()
+        if not text or text in ("none", "off", "disabled"):
+            return None
+        return text
+
+    @field_validator(
+        "card_number",
+        "card_holder",
+        "card_bank",
+        "card_webhook_secret",
+        "imap_host",
+        "imap_user",
+        "imap_password",
+        "imap_sender_filter",
+        "online_merchant_id",
+        "online_callback_url",
+        "crypto_trc20_address",
+        "crypto_api_key",
+        "support_username",
+        mode="before",
+    )
+    @classmethod
+    def _blank_to_none(cls, value):
+        if value is None:
+            return None
+        text = str(value).strip()
+        return text or None
+
+    @property
+    def card_ready(self) -> bool:
+        number = re.sub(r"\D", "", self.card_number or "")
+        return len(number) >= 16
+
+    @property
+    def card_imap_ready(self) -> bool:
+        return bool(self.imap_host and self.imap_user and self.imap_password)
+
+    @property
+    def online_ready(self) -> bool:
+        return bool(self.online_provider and self.online_merchant_id and self.online_callback_url)
+
+    @property
+    def crypto_ready(self) -> bool:
+        address = (self.crypto_trc20_address or "").strip()
+        return bool(re.fullmatch(r"T[1-9A-HJ-NP-Za-km-z]{33}", address))
+
+
 class Settings(BaseModel):
     bot: BotSettings
     models: ModelsSettings
@@ -123,6 +227,7 @@ class Settings(BaseModel):
     voice: VoiceSettings = VoiceSettings()
     tools: ToolSettings = ToolSettings()
     webapp: WebappSettings = WebappSettings()
+    payments: PaymentsSettings = PaymentsSettings()
     telegram_actions: TelegramActionsSettings = TelegramActionsSettings()
     mcp_servers: dict[str, Any] = Field(default_factory=dict)
 

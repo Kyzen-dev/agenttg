@@ -53,6 +53,22 @@ webapp:
   port: 8766
   public_url: http://127.0.0.1:8766  # در تولید: https://your-domain
 
+# پرداخت‌های جایگزین Stars (هر روش ناقص، در UI غیرفعال می‌ماند)
+payments:
+  card_number: ${PAY_CARD_NUMBER}
+  card_holder: ${PAY_CARD_HOLDER}
+  card_bank: ${PAY_CARD_BANK}
+  card_webhook_secret: ${PAY_CARD_WEBHOOK_SECRET}
+  imap_host: ${PAY_IMAP_HOST}
+  imap_user: ${PAY_IMAP_USER}
+  imap_password: ${PAY_IMAP_PASSWORD}
+  imap_sender_filter: ${PAY_IMAP_SENDER_FILTER}
+  online_provider: ${PAY_ONLINE_PROVIDER}   # zarinpal | zibal | خالی
+  online_merchant_id: ${PAY_ONLINE_MERCHANT_ID}
+  online_callback_url: ${PAY_ONLINE_CALLBACK_URL}  # مثل https://your-domain/api/payments/callback
+  crypto_trc20_address: ${PAY_TRON_ADDRESS} # آدرس ۳۴ کاراکتری TRON با T شروع شود
+  crypto_api_key: ${PAY_TRON_API_KEY}       # اختیاری (TronGrid Pro)
+
 mcp_servers: {}                      # فاز C فعال است؛ نمونه‌ها در presets/
 # مثال فعال‌سازی telegram-actions:
 # mcp_servers:

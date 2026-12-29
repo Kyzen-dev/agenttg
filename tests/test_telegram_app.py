@@ -18,9 +18,13 @@ def test_build_application_registers_handlers(settings):
 def test_commands_for_scopes():
     base = commands_for(False)
     admin = commands_for(True)
-    assert len(base) == 27
-    assert len(admin) == 31
+    assert len(base) == 30
+    assert len(admin) == 35
     assert ("buy", "خرید اعتبار") in base
+    assert ("rates", "نرخ ارز و طلا") in base
+    assert ("weather", "هوای شهر") in base
+    assert ("news", "اخبار روز") in base
+    assert ("payments", "سفارش‌های پرداخت") in admin
     assert ("summary", "خلاصهٔ چت گروه") in base
     assert ("stop", "توقف پاسخ") in base
     assert ("cancel", "لغو عملیات در انتظار") in base

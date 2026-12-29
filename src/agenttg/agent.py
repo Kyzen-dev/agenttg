@@ -153,6 +153,7 @@ class Deps:
         default_factory=lambda: RateLimiter(per_minute=2, per_hour=10, per_day=30)
     )
     credits: Any = None
+    payments: Any = None
     settings_store: Any = None
     voice_assets: Any = None
     usage_store: Any = None
